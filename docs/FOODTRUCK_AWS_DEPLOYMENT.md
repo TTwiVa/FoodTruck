@@ -1,9 +1,9 @@
-# 푸드트럭 주문·결제 관리 웹서비스 — AWS 배포·운영 명세 v1.4
+# 푸드트럭 주문·결제 관리 웹서비스 — AWS 배포·운영 명세 v1.5
 
-- 작성일: 2026-12-15 (v1.2: 실제 인스턴스 사양 / v1.3: Elastic IP 제거 / v1.4: S3·IAM 제거, EBS 스냅샷 자동화로 백업 단순화)
+- 작성일: 2026-12-15 (v1.2: 실제 인스턴스 사양 / v1.3: Elastic IP 제거 / v1.4: S3·IAM 제거, EBS 스냅샷 자동화 / v1.5: 토스페이먼츠 모바일 선결제 운영 항목, EBS 암호화 재생성 절차)
 - 대상: Codex (배포 준비/검증), 실제 AWS 운영자(본인)
-- 개발 명세: `FOODTRUCK_DEVELOPMENT_PLAN.md` (v1.2)
-- **현재 상태**: EC2 `FoodTruck`(t3.micro, Ubuntu 26.04 LTS x86_64) 생성, 보안그룹 80/443(전체)·22(내 IP), 서버 전용 SSH 키(ed25519)로 교체, EBS 16GiB 확장, Docker·영속 디렉터리·swap 2GiB 설정 완료. 상세는 4.0 체크리스트.
+- 개발 명세: `FOODTRUCK_DEVELOPMENT_PLAN.md` (v1.3)
+- **현재 상태**: EC2 `FoodTruck`(t3.micro, Ubuntu 26.04 LTS x86_64) 생성, 보안그룹 80/443(전체)·22(내 IP), 서버 전용 SSH 키(ed25519)로 교체, EBS 16GiB 확장, Docker·영속 디렉터리·swap 2GiB 설정 완료. **기존 루트 볼륨이 암호화되지 않은 것을 확인** → 기본 EBS 암호화 활성화 후 AMI로 인스턴스 재생성 예정(4.1-8, 진행 여부는 사용자 확인). 상세는 4.0 체크리스트.
 - 목표: EC2 1대 + EBS로 Docker Compose 서비스를 **24시간 켜 두고**, 운영자가 매일 서버를 만질 필요 없이 주문·재고·결제 기록을 보존하며 백업은 자동으로 남긴다(서버 내 SQLite 백업 + EBS 스냅샷).
 - 이 문서는 배포 계약 및 실행 절차다. 실제 리소스는 아직 생성하지 않았으며 예시 명령은 구현된 저장소/계정에서 검증해야 한다.
 
@@ -24,12 +24,14 @@
 
 **v1.4 변경**: S3 버킷·IAM 역할·서버 AWS CLI 제거. 서버 밖 백업은 콘솔에서 정책 하나로 설정하는 **EBS 스냅샷 자동화**로 대체한다. 서버에는 AWS 자격 증명이 전혀 없으므로 서버가 침해돼도 스냅샷을 지울 수 없다. 백업은 3층 구조(10장): ① 서버 내 매일 SQLite 백업(14일) ② 매일 EBS 스냅샷(7개) ③ 월 1회 관리자 화면 CSV 다운로드.
 
+**v1.5 변경**: 개발 명세 v1.3의 Phase 5(모바일 선결제, 토스페이먼츠) 운영 항목 추가 — 결제 환경변수(6.1), 토스페이먼츠 준비 절차(4.5), 테스트→라이브 전환, 결제 장애 대응·비상 manual 전환(12장), 인수 게이트(13장). 토스페이먼츠는 AWS 밖 외부 서비스이며 AWS 리소스 추가는 없다. 개발 Phase 번호 변경(5 선결제 / 6 백업·보안 / 7 배포). EBS 암호화 미적용 인스턴스를 AMI로 재생성하는 절차(4.1-8) 추가.
+
 ## 1. Codex 작업 원칙
 
-- 개발 명세 Phase 0~5 완료 여부, Git 상태, Dockerfiles, Compose, 마이그레이션, 테스트를 먼저 검사한다. 두 문서의 경로/API/서비스명을 일치시킨다.
-- AWS 비용이 발생하거나 운영에 영향을 주는 작업(EC2 생성·삭제, 스냅샷 정책·볼륨 생성·삭제, 인스턴스 Stop/Start, DNS 변경, 방화벽 수정, DB 복원)은 **사용자 승인 이후**에만 실행한다. 권한이 없으면 콘솔 절차와 명령만 제공하고 성공했다고 추정하지 않는다.
+- 개발 명세 Phase 0~6 완료 여부, Git 상태, Dockerfiles, Compose, 마이그레이션, 테스트를 먼저 검사한다. 두 문서의 경로/API/서비스명을 일치시킨다.
+- AWS 비용이 발생하거나 운영에 영향을 주는 작업(EC2 생성·삭제, 스냅샷 정책·볼륨 생성·삭제, 인스턴스 Stop/Start, DNS 변경, 방화벽 수정, DB 복원, **토스페이먼츠 라이브 키 전환·웹훅 등록·`PAYMENT_PROVIDER` 변경**)은 **사용자 승인 이후**에만 실행한다. 권한이 없으면 콘솔 절차와 명령만 제공하고 성공했다고 추정하지 않는다.
 - 작업 전 기존 DB와 백업 존재를 확인한다. 금지: 운영 데이터 삭제, `docker compose down -v`, 데이터 경로 `rm -rf`, 무조건적인 `docker system prune -a --volumes`, 운영 DB에 테스트 데이터 주입.
-- 모든 단계의 실행 여부, 결과, 위험, 미검증 항목을 `docs/DEV_LOG.md`에 기록한다. 비밀정보, 계좌번호, `public_id` 전체는 마스킹한다.
+- 모든 단계의 실행 여부, 결과, 위험, 미검증 항목을 `docs/DEV_LOG.md`에 기록한다. 비밀정보(특히 `TOSS_SECRET_KEY`), 계좌번호, `public_id`·paymentKey 전체는 마스킹한다.
 
 ## 2. 인프라 구성
 
@@ -45,6 +47,7 @@
 | 컨테이너 | `frontend`(React 정적 + Caddy), `backend`(FastAPI/Uvicorn 1 worker) |
 | DB | EBS의 SQLite 파일(bind mount) |
 | 백업 | 서버 내 SQLite 백업 14일 + EBS 스냅샷 매일 1회 7개 보관(Data Lifecycle Manager) + 월 1회 CSV |
+| 온라인 결제 (외부) | 토스페이먼츠 결제창(카드·간편결제). backend → `api.tosspayments.com` HTTPS 아웃바운드(보안그룹 기본 아웃바운드로 허용). AWS 리소스 아님 |
 | 제외 | Elastic IP, S3, Route 53, RDS, ALB/ELB, NAT Gateway, ECS/EKS, Redis, 유료 레지스트리, 유료 모니터링 |
 
 ```mermaid
@@ -57,6 +60,8 @@ flowchart TD
   E --> K[매일 04:10 SQLite online backup - 같은 EBS]
   E -->|매일 04:40 Data Lifecycle Manager| S[EBS 스냅샷 7개 보관]
   B -.->|월 1회 관리자 화면 CSV| O[운영자 PC]
+  C -->|결제창| T[토스페이먼츠]
+  B -->|승인·조회·취소 API, 시크릿 키| T
 ```
 
 루트 EBS 하나에 OS·Docker 이미지·DB·백업이 같이 있으므로 16GiB로 시작한다. 실수로 인스턴스를 종료해도 볼륨이 남도록 Delete on termination을 끄고 **종료 보호(Termination protection)를 켠다**. 남은 볼륨은 삭제 전까지 과금된다.
@@ -71,6 +76,8 @@ flowchart TD
 | EBS 스냅샷 | 증분 저장(사용 중인 약 5GB 기준 첫 스냅샷 + 일일 변경분) × 스냅샷 GB-월 단가 | 약 0.3~0.5 |
 | 도메인 | 연 1~2만 원(등록업체·TLD별) | 약 1 내외 |
 | **합계** | 세금·환율 별도 | **약 $15~16** |
+
+- 토스페이먼츠 결제 수수료는 AWS 비용과 별도이며 결제 금액에 비례한다. 가맹 계약 시 수수료율을 확인하고, 현장 카드 단말기 수수료와 비교해 둔다.
 
 - 비용을 더 줄이려면 같은 x86인 `t3a.micro`(AMD, 약 $0.0117/시간)로 **Stop → 인스턴스 유형 변경**만으로 전환할 수 있다. `t4g.micro`(ARM, 약 $0.010/시간)는 CPU 구조가 달라 **새 인스턴스를 만들어야** 한다(데이터는 백업으로 이전).
 - 개발 기간에는 인스턴스를 **Stop**해 둘 수 있다(선택). Stop 중에는 EBS 비용만 발생하고 자동 할당 IP는 반납된다. 다시 Start하면 새 IP가 붙으므로 SSH 접속 주소를 콘솔에서 확인한다.
@@ -115,6 +122,7 @@ README.md
 | ✅ 완료 | 서버 전용 SSH 키(ed25519)로 교체, 기존 키 제거 | 5장 |
 | ✅ 완료 | EBS 16GiB 확장(볼륨 수정 + `growpart`/`resize2fs`) | 4.1-5 |
 | ✅ 완료 | 서버 기본 설정(업데이트, Docker, 영속 디렉터리, swap 2GiB) | 5장 |
+| ⬜ 사용자 확인 | 루트 볼륨 미암호화 → 기본 EBS 암호화 활성화 + AMI로 재생성(새 키 페어 `foodtruck` 등록) + 기존 인스턴스·볼륨·AMI·스냅샷 정리 | 4.1-8 |
 | ⬜ 선택 | AWS Budgets 월 예산 알림 | 2.1 |
 | ⬜ 선택 | 인스턴스 Stop 해 두기(개발 기간 비용 절감) | 2.1 |
 | ⬜ 배포 직전 | 종료 방지, CPU 크레딧 Standard, IMDSv2 필수, EBS 종료 시 삭제 해제, gp3·암호화 확인 | 4.1-5, 4.1-6 |
@@ -122,6 +130,8 @@ README.md
 | ⬜ 배포 직전 | 도메인 A 레코드 → 현재 공인 IP | 4.4 |
 | ⬜ 배포 직전 | 저장소·`.env`·이미지·마이그레이션·관리자·기동 | 6~8장 |
 | ⬜ 배포 직전 | 백업 timer 등록·1회 테스트, 인수 게이트 | 10.1, 13장 |
+| ⬜ 개발 중 | 토스페이먼츠 개발자센터 가입, 테스트 키 발급(로컬 `.env`에만) | 4.5 |
+| ⬜ 실영업 전 | 사업자등록·전자결제 신청·카드사 심사 → 라이브 키 → 소액 실결제·환불 검증 | 4.5 |
 
 ### 4.1 EC2
 
@@ -151,6 +161,13 @@ README.md
    - **인스턴스 메타데이터 옵션 수정 → IMDSv2 필수(Required)**
    - IAM 역할(인스턴스 프로파일)은 연결하지 않는다. 서버에는 AWS 자격 증명을 두지 않는다.
 7. 상태 검사 2/2 통과 확인. 인스턴스 ID, 볼륨 ID를 운영 기록에 남긴다.
+8. **루트 볼륨이 암호화되지 않은 경우(현재 해당)**: 기존 볼륨은 그대로 암호화할 수 없으므로 AMI로 인스턴스를 재생성한다. 서버 설정(Docker, swap, 디렉터리, SSH 공개키)은 AMI에 포함되어 그대로 옮겨진다.
+   1. EC2 대시보드 → 계정 속성 → 데이터 보호 및 보안 → **EBS 기본 암호화 활성화**(서울 리전).
+   2. EC2 → 키 페어 → **키 페어 가져오기**: 이름 `foodtruck`, 서버 전용 ed25519 공개키 붙여넣기.
+   3. 기존 인스턴스 → 작업 → 이미지 및 템플릿 → **이미지 생성**(`foodtruck-base-<날짜>`, 재부팅 발생) → AMI `사용 가능` 대기.
+   4. AMI → **AMI로 인스턴스 시작**: 이름 `FoodTruck`, t3.micro, 키 페어 `foodtruck`, 기존 보안그룹, 퍼블릭 IP 자동 할당, 스토리지 16GiB gp3 **암호화됨**, 종료 시 삭제 해제, 고급: 종료 방지·크레딧 Standard·IMDSv2 필수.
+   5. 새 공인 IP로 SSH 접속 → `df -h /`, `swapon --show`, `sudo docker run --rm hello-world`, `ls -ld /var/lib/foodtruck/*` 확인, 콘솔에서 새 볼륨 암호화됨=예 확인.
+   6. 확인 후 정리: 기존 인스턴스 종료(종료 방지 해제 후) → 남은 미암호화 볼륨 삭제 → AMI 등록 취소 → 그 스냅샷 삭제. 이름이 같으므로 **인스턴스 ID와 볼륨 암호화 여부**로 구분한다. 도메인을 이미 연결했다면 4.2 절차로 DNS 갱신.
 
 ### 4.2 공인 IP와 IP 변경 시 절차 (Elastic IP 미사용)
 
@@ -195,6 +212,22 @@ README.md
 - 개인 도메인: 등록업체 DNS 관리에서 `A` 레코드(예: `order.<도메인>`)를 **현재 공인 IP**로 설정, TTL 300(변경 시 빠른 반영).
 - 무료 대안(DuckDNS 등): 호스트명을 만들고 웹에서 현재 공인 IP를 입력. 토큰은 서버에 둘 필요가 없다. 서비스 가용성은 외부 업체에 의존한다.
 - 확인: `dig +short <HOSTNAME>` 결과가 콘솔의 퍼블릭 IPv4와 같아야 한다.
+
+### 4.5 토스페이먼츠 준비 (AWS 밖, 운영자 작업)
+
+**개발·시연용 (지금 가능, 계약 불필요)**
+1. 토스페이먼츠 개발자센터 회원가입 → 로그인 → **테스트 API 키**(클라이언트 키 `test_ck_...`, 시크릿 키 `test_sk_...`) 확인.
+2. 키는 **로컬 개발 `.env`와 서버 `.env`(0600)에만** 넣는다. 저장소, 이슈, 채팅, 스크린샷, DEV_LOG에 붙이지 않는다. 유출 의심 시 개발자센터에서 재발급.
+3. 테스트 결제는 실제로 청구되지 않으며, 결과는 개발자센터의 테스트 결제내역에서 확인한다.
+
+**실영업용 (계약 필요)**
+1. 사업자등록(해당 업종·과세 유형 확인), 필요 시 통신판매업 신고.
+2. 토스페이먼츠 전자결제 신청 → 서류 제출 → 계약 → **카드사 심사**(영업일 기준 1~2주 이상 걸릴 수 있음). 심사에는 실제 접속 가능한 서비스 URL과 판매 상품(메뉴·가격) 정보가 필요할 수 있으므로 배포 후 신청하는 것이 유리하다.
+3. 심사 완료 후 상점관리자에서 **라이브 키** 확인 → 사용자 승인 후 서버 `.env` 교체 → `docker compose up -d backend` → 13장 라이브 소액 실결제·환불 검증.
+4. 계약 전에는 `PAYMENT_PROVIDER=manual`로 실영업하거나, `toss`+테스트 키로 시연만 한다(테스트 키 운영 시 화면에 "테스트 결제" 배너 표시).
+5. (선택) 웹훅 URL `https://<HOSTNAME>/api/payments/toss/webhook`을 개발자센터에 등록. 등록하지 않아도 앱의 대사 작업이 결제 상태를 확정한다.
+
+서버 측 요구 사항: backend 컨테이너가 `https://api.tosspayments.com`으로 HTTPS 아웃바운드 가능해야 한다(보안그룹 기본 아웃바운드 허용, 별도 인바운드 불필요). 서버 시각이 정확해야 한다(Ubuntu 기본 `systemd-timesyncd` 동작 확인: `timedatectl`).
 
 ## 5. 초기 서버 환경 구축
 
@@ -271,6 +304,11 @@ openssl rand -hex 32   # APP_SECRET 값
 ```dotenv
 APP_ENV=production
 APP_VERSION=<GIT_SHORT_SHA>
+PAYMENT_PROVIDER=toss            # 계약 전 실영업이면 manual
+TOSS_CLIENT_KEY=<test_ck_... 또는 live_ck_...>
+TOSS_SECRET_KEY=<test_sk_... 또는 live_sk_...>   # 비밀, 절대 커밋·로그 금지
+PAYMENT_HOLD_MINUTES=10
+PAYMENT_MAX_PENDING_PER_IP=2
 PUBLIC_HOST=<HOSTNAME>
 PUBLIC_BASE_URL=https://<HOSTNAME>
 ACME_EMAIL=<OPERATOR_EMAIL>
@@ -327,6 +365,11 @@ services:
       DATABASE_PATH: /data/orders.db
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?required}
       APP_SECRET: ${APP_SECRET:?required}
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-manual}
+      TOSS_CLIENT_KEY: ${TOSS_CLIENT_KEY:-}
+      TOSS_SECRET_KEY: ${TOSS_SECRET_KEY:-}
+      PAYMENT_HOLD_MINUTES: ${PAYMENT_HOLD_MINUTES:-10}
+      PAYMENT_MAX_PENDING_PER_IP: ${PAYMENT_MAX_PENDING_PER_IP:-2}
       TZ: Asia/Seoul
     command: [uvicorn, app.main:app, --host, '0.0.0.0', --port, '8000', --workers, '1', --proxy-headers, --forwarded-allow-ips, '*']
     expose: ['8000']
@@ -440,6 +483,8 @@ curl -sI http://<HOSTNAME>/ | head -n 3        # 308/301 → https
 ```
 
 그다음 관리자 로그인 → 메뉴 등록(이름·가격·단위) → 계좌 안내·주문당 최대 수량 설정 → `PUBLIC_BASE_URL`로 QR 생성 → 실제 휴대폰(LTE/5G)으로 스캔.
+
+결제 확인(`PAYMENT_PROVIDER=toss`, 테스트 키): 휴대폰으로 주문 → 토스 테스트 결제창 → 승인 → 주문 번호 표시 → 운영자 대기열 등장 → 운영자 취소 → 환불 표시. 토스 개발자센터의 테스트 결제내역과 일치하는지 확인한다.
 
 **운영 DB에 테스트 주문을 남기지 않는다.** 실제 기기 테스트가 필요하면 영업 회차를 하나 열어 테스트 후 해당 주문을 취소하고 회차를 종료하거나(기록은 남음), 배포 전에 별도 DB 디렉터리로 테스트한 뒤 정식 DB로 새로 마이그레이션한다. 어느 쪽을 택했는지 DEV_LOG에 기록한다.
 
@@ -573,17 +618,19 @@ cat /var/lib/foodtruck/backups/LAST_SUCCESS
 - 손님 QR 한 번 스캔해 메뉴가 뜨는지 확인.
 
 **영업 중**
-- 모바일 주문은 "조리 시작"을 눌러야 접수 확정. 의심스러운 주문은 접수 상태에서 취소(재고 자동 복구).
+- `toss` 모드: 모바일 주문은 결제가 끝난 것만 대기열에 들어온다. 결제 확인·입금 확인은 필요 없다. 취소하면 전액 환불되므로 취소 사유를 정확히 입력한다.
+- 대기열 상단의 "결제 확인 필요", "환불 실패" 표시가 있으면 처리한다(12장).
+- `manual` 모드: 모바일 주문은 "조리 시작"을 눌러야 접수 확정. 의심스러운 주문은 접수 상태에서 취소(재고 자동 복구).
 - 장난 주문이 몰리면 모바일 주문 일시 중단.
 - **현장 인터넷이 끊기면 종이 주문서로 전환**하고, 복구 후 필요하면 현장 주문으로 입력한다.
 
 **영업 종료 후**
-- 주문 마감 → 남은 주문 처리/취소 → 결제 기록 확인 → 미결제 주문 확인 → 영업 종료.
+- 주문 마감 → 남은 주문 처리/취소 → 현장 주문 결제 기록 확인 → 미결제 주문 확인 → (toss) 결제 대기 주문이 만료될 때까지 대기 → 영업 종료.
 - 이력 화면에서 당일 합계 확인(필요 시 CSV).
 - 백업은 새벽 timer가 처리한다. 배포를 앞두었다면 수동 백업.
 
 **주 1회**: `cat /var/lib/foodtruck/backups/LAST_SUCCESS` 시각 확인, EC2 콘솔 스냅샷 목록에 최근 스냅샷이 있는지 확인, `df -h /` 확인.
-**월 1회**: 관리자 화면에서 이력 CSV 다운로드 → 운영자 PC 보관(월말 정산 겸), Ubuntu 보안 업데이트(`sudo apt-get update && sudo apt-get upgrade`, 영업 없는 시간에, 이후 `compose ps` 확인), AWS 청구서 확인.
+**월 1회**: 관리자 화면에서 이력 CSV 다운로드 → 운영자 PC 보관(월말 정산 겸), 온라인 결제 합계를 토스페이먼츠 상점관리자 정산 내역과 대조, Ubuntu 보안 업데이트(`sudo apt-get update && sudo apt-get upgrade`, 영업 없는 시간에, 이후 `compose ps` 확인), AWS 청구서 확인.
 **분기 1회(권장)**: 10.3-A 절차로 스냅샷에서 백업 파일 꺼내기 리허설 → `check-db` 확인 → 임시 볼륨 삭제.
 
 ## 12. 장애 대응
@@ -601,6 +648,9 @@ cat /var/lib/foodtruck/backups/LAST_SUCCESS
 | 메모리 부족 | `free -h`, `docker stats --no-stream`, `journalctl -k`(OOM); 빌드를 6.2-A로 전환, 그래도 부족하면 t3.small(또는 t3a.small) 검토 |
 | 서버 내 백업 실패 | `journalctl -u foodtruck-backup`, `systemctl list-timers`, backend 컨테이너 실행 여부, 디스크 여유 |
 | 스냅샷이 안 생김 | 수명 주기 정책 상태(활성화), 볼륨 태그 `Backup=daily` 존재, 정책 대상 리전(서울), 기본 IAM 역할 생성 여부 |
+| 온라인 결제가 전부 실패 | `docker compose logs backend`에서 토스 오류 코드 확인(시크릿 키 출력 금지), 키 모드(test/live) 불일치·만료, 서버 시각, 아웃바운드 HTTPS, 토스페이먼츠 장애 공지. **영업 중 복구가 안 되면 `.env`의 `PAYMENT_PROVIDER=manual`로 바꾸고 `docker compose up -d backend`** → 모바일 주문은 현장 결제로 전환(이미 결제된 주문은 그대로 처리됨) |
+| "결제 확인 필요" 주문이 남음 | 대사 작업 로그 확인 → 토스 상점관리자(또는 테스트 결제내역)에서 해당 주문 결제 상태 확인. 결제 완료인데 앱이 대기면 backend 재시작(시작 시 대사 1회 실행) 후 재확인 |
+| 환불 실패 | 운영자 화면에서 재시도 → 계속 실패하면 토스 상점관리자에서 직접 취소 후 대사로 반영 확인. 손님에게 환불 처리 안내 |
 | 관리자 비밀번호 분실 | `docker compose run --rm --no-deps backend python -m app.cli reset-admin-password` |
 
 진단 명령:
@@ -623,7 +673,10 @@ readiness 실패 상태에서는 영업을 시작하지 않는다. `restart: unl
 - [ ] 서울 리전 요금 재확인 및 리소스 생성 승인. EC2/EBS/EBS 스냅샷/공인 IPv4 외 유료 리소스 없음(Elastic IP 미할당, 복원 테스트용 임시 볼륨 삭제 확인). 예산 알림 설정.
 - [ ] amd64 이미지 준비(6.2 A 또는 B), backend 1 worker, 로그 회전 설정. CPU 크레딧 Standard, 종료 방지, 종료 시 삭제 해제 확인.
 - [ ] 도메인 → 현재 공인 IP, HTTPS 유효, HTTP 리다이렉트, 8000 외부 차단, 운영자 로그인·Origin 검사 동작.
-- [ ] 실제 휴대폰 LTE/5G로 QR 접속 → 주문 → 내 주문 화면 갱신 → 운영자 결제 기록 → 결제 완료 표시.
+- [ ] 실제 휴대폰 LTE/5G로 QR 접속 → 주문 → 내 주문 화면 갱신. `manual`: 운영자 결제 기록 → 결제 완료 표시. `toss`(테스트 키): 결제창 승인 → 주문 번호·대기열 등장 → 운영자 취소 → 환불 표시, 토스 테스트 결제내역과 일치.
+- [ ] 현장 주문 결제 기록(카드/계좌이체) 정상.
+- [ ] 시크릿 키가 저장소·이미지·로그·프론트 번들에 없음(`grep`으로 확인, 결과는 마스킹해 기록).
+- [ ] (실영업 전, 계약 완료 후·사용자 승인) 라이브 키 전환 → 소액 실결제 1건 → 운영자 취소로 실환불 확인 → 상점관리자 내역 대조.
 - [ ] 운영자 화면 SSE 실시간 반영, 백엔드 재시작 후 자동 재연결.
 - [ ] 컨테이너 재생성 후 동일 DB(회차·번호·재고·결제 상태 유지).
 - [ ] EC2 재부팅 후 같은 IP, 자동 기동, HTTPS, 데이터 유지. (승인 시) Stop/Start 후 4.2 절차로 DNS 갱신 → HTTPS 재접속까지 1회 리허설.
@@ -635,7 +688,7 @@ readiness 실패 상태에서는 영업을 시작하지 않는다. `restart: unl
 
 ## 14. Codex 배포 시작 프롬프트
 
-> `docs/FOODTRUCK_DEVELOPMENT_PLAN.md`(v1.2)와 `docs/FOODTRUCK_AWS_DEPLOYMENT.md`(v1.4)를 읽어라. 운영 서버는 이미 생성된 EC2 `FoodTruck`(t3.micro, Ubuntu 26.04 LTS, x86_64)이다. 4.0 진행 체크리스트에서 남은 항목을 확인하라. 개발 종료 게이트를 확인하고 배포 산출물(amd64 운영·ARM64 호환 Dockerfiles, 버전 태그를 쓰는 compose.yaml, Caddyfile, .env.example, deploy/backup/restore 스크립트, 백업 systemd unit/timer)을 구현 또는 점검하라. 구성은 24시간 가동 EC2 1대(자동 할당 공인 IP + 도메인 A 레코드) + EBS 루트 볼륨 + 서버 내 매일 SQLite 백업 + 콘솔에서 설정하는 EBS 스냅샷 자동화(Data Lifecycle Manager)다. Elastic IP, DDNS 갱신 스크립트, S3 업로드, 서버의 AWS CLI·자격 증명은 만들지 마라. Route 53/RDS/ALB/NAT 등 다른 유료 리소스는 만들지 마라. AWS 콘솔에서 사용자가 할 설정과 입력값을 단계별로 안내하고, 실제 클라우드 변경은 사용자 승인 이후에만 실행하라. 기존 운영 DB 삭제 금지. 마지막에 배포 명령, 검증 결과, 비용 항목, 남은 설정을 보고하라.
+> `docs/FOODTRUCK_DEVELOPMENT_PLAN.md`(v1.3)와 `docs/FOODTRUCK_AWS_DEPLOYMENT.md`(v1.5)를 읽어라. 운영 서버는 이미 생성된 EC2 `FoodTruck`(t3.micro, Ubuntu 26.04 LTS, x86_64)이다. 4.0 진행 체크리스트에서 남은 항목을 확인하라. 개발 종료 게이트를 확인하고 배포 산출물(amd64 운영·ARM64 호환 Dockerfiles, 버전 태그를 쓰는 compose.yaml, Caddyfile, .env.example, deploy/backup/restore 스크립트, 백업 systemd unit/timer)을 구현 또는 점검하라. 구성은 24시간 가동 EC2 1대(자동 할당 공인 IP + 도메인 A 레코드) + EBS 루트 볼륨 + 서버 내 매일 SQLite 백업 + 콘솔에서 설정하는 EBS 스냅샷 자동화(Data Lifecycle Manager)다. Elastic IP, DDNS 갱신 스크립트, S3 업로드, 서버의 AWS CLI·자격 증명은 만들지 마라. 결제는 `PAYMENT_PROVIDER`와 토스 테스트 키로 검증하고, 라이브 키 전환·웹훅 등록은 사용자 승인 후에만 안내하라. Route 53/RDS/ALB/NAT 등 다른 유료 리소스는 만들지 마라. AWS 콘솔에서 사용자가 할 설정과 입력값을 단계별로 안내하고, 실제 클라우드 변경은 사용자 승인 이후에만 실행하라. 기존 운영 DB 삭제 금지. 마지막에 배포 명령, 검증 결과, 비용 항목, 남은 설정을 보고하라.
 
 ## 15. 공식 참고 자료
 
@@ -654,6 +707,8 @@ readiness 실패 상태에서는 영업을 시작하지 않는다. `restart: unl
 - AWS Pricing Calculator: https://calculator.aws/
 - Docker Ubuntu 설치: https://docs.docker.com/engine/install/ubuntu/
 - Docker bind mounts: https://docs.docker.com/engine/storage/bind-mounts/
+- 토스페이먼츠 개발자센터(테스트 키, 결제창 SDK, 승인·취소 API, 웹훅): https://docs.tosspayments.com/
+- EBS 기본 암호화: https://docs.aws.amazon.com/ebs/latest/userguide/encryption-by-default.html
 - Caddy 자동 HTTPS: https://caddyserver.com/docs/automatic-https
 - Caddy reverse proxy: https://caddyserver.com/docs/caddyfile/directives/reverse_proxy
 - SQLite online backup: https://www.sqlite.org/backup.html

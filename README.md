@@ -2,11 +2,11 @@
 
 푸드트럭 한 대의 현장·모바일 주문을 하나의 대기열로 관리한다.
 
-- v1.2를 적용한다. SQLite WAL과 N개 메뉴를 사용한다. SQLite 연결·PRAGMA·쓰기 트랜잭션은 backend/app/db에서 관리한다. PostgreSQL·RDS 전환 금지.
+- 개발 명세 v1.3을 적용한다. SQLite WAL과 N개 메뉴를 사용한다. SQLite 연결·PRAGMA·쓰기 트랜잭션은 backend/app/db에서 관리한다. PostgreSQL·RDS 전환 금지.
 - 손님은 Page Visibility API로 보이는 동안 주문 5초·메뉴 15초마다 조회한다. 복귀 즉시 조회하고 PAID/CANCELLED에서 주문 조회를 끝낸다. 오류 시 5→10→30초로 늘린다.
 - 단일 worker에서 커밋 후 운영자 SSE 변경 신호만 발행한다. 수신 시 300ms 병합 후 REST 재조회, 연결·재연결 시 전체 갱신, 10초 이상 단절 시 복구까지 5초 폴링한다.
-- 주문 소유권은 128비트 이상 난수 public_id URL로만 확인한다. PIN·claim·고객 세션·손님 결제 수단 선택·demo/manual은 제외한다. 준비 완료 후 운영자만 카드 또는 계좌이체 사실을 기록한다.
-- 운영 대상은 EC2 t3.micro의 Ubuntu 26.04 LTS AMD64다. ARM64 호환을 유지하며 Dockerfile과 Compose에서 플랫폼을 고정하지 않는다. 배포 명세 v1.4에 따라 EC2를 24시간 가동하고 암호화한 EBS gp3 16GiB를 사용하며 종료 시 삭제를 방지한다. 자동 할당 공인 IPv4와 도메인 A 레코드를 사용하고 Stop/Start 후 IP가 바뀌면 DNS를 수동 갱신한다.
+- 주문 소유권은 128비트 이상 난수 public_id URL로만 확인한다. PIN·claim·고객 세션·손님 결제 수단 선택·demo/manual은 제외한다. Phase 5의 모바일 선결제와 현장 결제 기록은 개발 명세 15장을 따른다.
+- 운영 대상은 EC2 t3.micro의 Ubuntu 26.04 LTS AMD64다. ARM64 호환을 유지하며 Dockerfile과 Compose에서 플랫폼을 고정하지 않는다. 배포 명세 v1.5에 따라 EC2를 24시간 가동하고 암호화한 EBS gp3 16GiB를 사용하며 종료 시 삭제를 방지한다. 자동 할당 공인 IPv4와 도메인 A 레코드를 사용하고 Stop/Start 후 IP가 바뀌면 DNS를 수동 갱신한다.
 - 운영 DB와 SQLite online backup은 저장소 밖 EBS에 둔다. SQLite 백업은 매일 04:10 KST에 생성해 14일 보관하고 DLM 스냅샷은 매일 04:40 KST에 시작하도록 예약해 최근 7개를 보존한다. 관리자 화면 CSV는 월 1회 별도 보관한다.
 - Elastic IP, S3 업로드, EC2 인스턴스 역할, 서버 AWS CLI는 사용하지 않는다. DLM 서비스 역할은 스냅샷 정책에 사용한다.
 
@@ -62,8 +62,9 @@ FoodTruck/
 | 2 | 관리자 인증, 메뉴 CRUD, 회차·재고, 통합 주문 번호와 멱등성. T01~T07로 동시성·롤백·취소·마감 검증 |
 | 3 | 손님 주문·조회 및 운영자 대기열·현장 주문·상태 전이. T08~T09, M1~M3으로 권한·모바일·연결 복구 확인 |
 | 4 | 운영자 SSE, 결제 기록, 종료·이력·CSV·설정. T10, M4로 결제 제약과 재연결 확인 |
-| 5 | 백업·복구 CLI와 보안·AMD64 빌드 및 ARM64 호환 확인. T11~T12로 영속성·복원 확인 |
-| 6 | 승인 후 AWS 배포, HTTPS·재부팅·서버 백업과 DLM 스냅샷 검증, M5 실제 휴대폰 및 §13.3 부하 확인 |
+| 5 | 모바일 선결제. 개발 명세 15장, T13~T20 및 M6~M8 |
+| 6 | 백업·복구 CLI와 보안·AMD64 빌드 및 ARM64 호환 확인. T11~T12로 영속성·복원 확인 |
+| 7 | 승인 후 AWS 배포, HTTPS·재부팅·서버 백업과 DLM 스냅샷 검증, M5 실제 휴대폰 및 §13.3 부하 확인 |
 
 ## Windows 로컬 실행
 
@@ -105,7 +106,7 @@ foreach ($service in 'backend','frontend') {
 }
 ```
 
-[손님](http://localhost/)과 [운영자](http://localhost/admin) 경로에서 주문과 운영 화면을 연다. /api/health는 프로세스 생존 여부를, /api/ready는 기존 WAL DB와 Alembic head 일치를 검사한다. 실패 시 ready는 503이다. 최초 마이그레이션 전에는 frontend가 backend 준비를 기다리므로 먼저 마이그레이션한다. CLI로 관리자를 생성하거나 비밀번호를 변경할 수 있다. 백업과 DB 무결성 명령은 Phase 5에서 구현한다.
+[손님](http://localhost/)과 [운영자](http://localhost/admin) 경로에서 주문과 운영 화면을 연다. /api/health는 프로세스 생존 여부를, /api/ready는 기존 WAL DB와 Alembic head 일치를 검사한다. 실패 시 ready는 503이다. 최초 마이그레이션 전에는 frontend가 backend 준비를 기다리므로 먼저 마이그레이션한다. CLI로 관리자를 생성하거나 비밀번호를 변경할 수 있다. 백업과 DB 무결성 명령은 Phase 6에서 구현한다.
 
 ## 화면과 테스트
 

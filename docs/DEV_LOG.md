@@ -127,3 +127,9 @@ T06·T07을 위해 상태 변경·취소 및 영업 종료 제약을 먼저 적�
 - PASS · Windows 실행기의 개발 Compose 및 운영 override 검사, Caddy HTTP·HTTPS 구성 검증, Docker 이미지 빌드와 tsc·Vite 성공. 기존 Starlette TestClient와 React Router 빌드 경고는 남아 있다. 실제 Caddy 502와 Uvicorn 로그에 주문 URL 토큰·쿠키 값 미포함, 이미지·Git의 DB·백업·비밀 파일 제외 확인.
 - PASS · 기본 localhost Compose 갱신 후 기존 개발 DB 경로·건수·revision 0002 유지. 두 서비스 healthy, /admin, /admin/history, /admin/settings, /api/health, /api/ready HTTP 200. 화면 캡처 3장을 저장소 밖에 저장하고 별도 테스트 컨테이너를 종료했다.
 - NOT_RUN · 실제 AWS·공개 HTTPS 인증서·DLM 정책, 결제 연동, Excel GUI 검증, Phase 5 백업·복원과 T11~T12 정식 인수.
+
+## 2026-12-15 · 개발 v1.3 및 배포 v1.5 동기화
+
+사용자가 교체한 양쪽 명세 원문을 보존했다. Phase 5는 토스 모바일 선결제, Phase 6은 백업·복구·보안·배포 스크립트, Phase 7은 AWS 배포다. Phase 5 계약은 개발 명세 15장을 우선한다. API_SPEC의 기존 Phase 4 실구현 계약을 대조했고 구현 커밋에서 선결제 API를 갱신한다. .env.example에는 공개 설정 기본값과 빈 키 자리표시자만 추가했다.
+
+로컬 .env의 테스트 키 쌍은 확인되지 않았으며 라이브 키는 발견되지 않았다. 키 값은 출력하지 않았다. 실제 키가 필요한 M6~M8은 NOT_RUN이다. AWS 상태 조회 및 변경은 수행하지 않았다.
