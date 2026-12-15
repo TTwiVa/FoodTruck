@@ -11,7 +11,7 @@ interface Options {
   signal?: AbortSignal
 }
 
-export async function api<T>(path: string, options: Options = {}): Promise<T> {
+export async function apiResponse(path: string, options: Options = {}): Promise<Response> {
   const headers = new Headers({ Accept: 'application/json' })
   if (options.body !== undefined) headers.set('Content-Type', 'application/json')
   if (options.key) headers.set('Idempotency-Key', options.key)
@@ -31,7 +31,11 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
     throw new ApiError(result.status, payload?.error?.code ?? '',
       payload?.error?.message ?? '서버 응답을 확인할 수 없습니다.')
   }
-  return result.json() as Promise<T>
+  return result
+}
+
+export async function api<T>(path: string, options?: Options): Promise<T> {
+  return (await apiResponse(path, options)).json() as Promise<T>
 }
 
 export function errorText(error: unknown) {

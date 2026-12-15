@@ -13,6 +13,9 @@ from app.models.tables import (
 )
 
 
+from app.services.events import mark_changed
+
+
 def now_utc():
     return datetime.now(UTC).isoformat(timespec="microseconds")
 
@@ -83,15 +86,18 @@ def open_business(db, inventory):
              remaining_quantity=quantity, updated_at=now)
         for menu_id, quantity in stock.items()
     ])
+    mark_changed(db, "business", "inventory")
     return business_status(db)
 
 
-def change_business(db, action, *, mobile=None, confirm_unpaid=False):
+def change_business(db, action, *, mobile=None, confirm_unpaid=False, confirmed_unpaid_ids=None):
     session = active_session(db)
     required = "CLOSING" if action == "close" else "OPEN"
     if not session or session["status"] != required:
         raise conflict("INVALID_BUSINESS_STATE")
     if action == "mobile":
+        if session["mobile_enabled"] == mobile:
+            return business_status(db)
         values = {"mobile_enabled": mobile}
     elif action == "close-orders":
         values = {"status": "CLOSING", "closing_at": now_utc(), "mobile_enabled": False}
@@ -101,13 +107,17 @@ def change_business(db, action, *, mobile=None, confirm_unpaid=False):
             session_orders, orders.c.status.in_(("RECEIVED", "COOKING"))
         ).limit(1)) is not None:
             raise conflict("ORDERS_IN_PROGRESS", "접수 또는 조리 중인 주문이 있습니다.")
-        if not confirm_unpaid and db.scalar(select(orders.c.id).where(
+        unpaid_ids = set(db.scalars(select(orders.c.id).where(
             session_orders, orders.c.status == "COMPLETED", orders.c.payment_status == "UNPAID",
-        ).limit(1)) is not None:
+        )))
+        if confirmed_unpaid_ids is not None and set(confirmed_unpaid_ids) != unpaid_ids:
+            raise conflict("UNPAID_ORDERS_CHANGED", "미결제 주문 목록이 바뀌었습니다. 다시 확인하세요.")
+        if unpaid_ids and not confirm_unpaid:
             raise conflict("UNPAID_ORDERS", "미결제 주문을 확인하세요.")
         values = {"status": "CLOSED", "closed_at": now_utc()}
     versioned(db, business_sessions, (business_sessions.c.id == session["id"],),
               session["version"], **values)
+    mark_changed(db, "business")
     if action == "close":
         return {"session_id": session["id"], "business_date": session["business_date"],
                 "status": "CLOSED", "mobile_enabled": False}
@@ -123,6 +133,10 @@ def adjust_stock(db, menu_id, body):
     row = db.execute(select(table).where(*conditions)).mappings().one_or_none()
     if row is None:
         raise missing()
+    if row["version"] != body.expected_version:
+        raise conflict()
+    if not body.delta and body.manual_sold_out == row["manual_sold_out"]:
+        return dict(row)
     remaining = row["remaining_quantity"] + body.delta
     if remaining < 0 or remaining > 10**9:
         raise conflict("INVALID_STOCK", "재고 수량 범위를 확인하세요.")
@@ -134,6 +148,7 @@ def adjust_stock(db, menu_id, body):
     db.execute(insert(inventory_adjustments).values(
         session_id=session["id"], menu_id=menu_id, delta=body.delta, reason=body.reason, created_at=now,
     ))
+    mark_changed(db, "inventory")
     return dict(db.execute(select(table).where(*conditions)).mappings().one())
 
 
@@ -190,6 +205,7 @@ def create_order(db, source, key, items):
     event(db, order_id, "CUSTOMER" if source == "MOBILE" else "ADMIN", "CREATED", None, "RECEIVED", now)
     db.execute(insert(idempotency_keys).values(scope=source, key=key, request_hash=request_hash,
                                                 order_id=order_id, created_at=now))
+    mark_changed(db, "orders", "inventory")
     return order_receipt(values)
 
 
@@ -223,6 +239,9 @@ def change_order(db, order_id, body, *, cancel=False):
         values = {"cooking_at" if target == "COOKING" else "completed_at": now}
     versioned(db, orders, (orders.c.id == order_id,), body.expected_version, status=target, **values)
     event(db, order_id, "ADMIN", "CANCELLED" if cancel else "STATUS_CHANGED", previous, target, now)
+    mark_changed(db, "orders")
+    if cancel and previous == "RECEIVED":
+        mark_changed(db, "inventory")
     return order_state(get_row(db, orders, order_id))
 
 

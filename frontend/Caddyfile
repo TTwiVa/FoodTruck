@@ -26,6 +26,14 @@ http://127.0.0.1:8081 {
 		Referrer-Policy no-referrer
 		X-Frame-Options DENY
 	}
+	# Caddy flushes text/event-stream immediately and propagates client cancellation.
+	handle /api/admin/events {
+		reverse_proxy backend:8000 {
+			transport http {
+				compression off
+			}
+		}
+	}
 	@api path /api /api/*
 	handle @api {
 		reverse_proxy backend:8000 {

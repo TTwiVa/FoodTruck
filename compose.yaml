@@ -22,7 +22,7 @@ services:
       RATE_LIMIT_ORDER: ${RATE_LIMIT_ORDER:-10}
       RATE_LIMIT_LOOKUP: ${RATE_LIMIT_LOOKUP:-30}
       RATE_LIMIT_READ: ${RATE_LIMIT_READ:-120}
-    command: [uvicorn, app.main:app, --host, '0.0.0.0', --port, '8000', --workers, '1', --proxy-headers, --forwarded-allow-ips, '*', --no-access-log]
+    command: [uvicorn, app.main:app, --host, '0.0.0.0', --port, '8000', --workers, '1', --proxy-headers, --forwarded-allow-ips, '*', --no-access-log, --timeout-graceful-shutdown, '5']
     expose: ['8000']
     volumes:
       - type: bind

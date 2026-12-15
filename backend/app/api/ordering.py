@@ -4,12 +4,15 @@ from fastapi import APIRouter, Depends, Header, Path, Request, Response
 from sqlalchemy import insert, select, update
 from sqlalchemy.engine import Connection
 
-from app.api.dependencies import admin_db, engine, public_db, same_origin, throttle
-from app.db.transaction import transaction, versioned
+from app.api.dependencies import admin_db, engine, public_db, request_db, same_origin, throttle
+from app.core.errors import conflict
+from app.db.transaction import versioned
 from app.models.tables import admin_sessions, menus, order_items, orders
 from app.schemas import ordering as payload
 from app.services import ordering as service
 from app.services.auth import COOKIE, SESSION_SECONDS, authenticate, issue_session, utc_now
+
+from app.services.events import mark_changed
 
 router = APIRouter(prefix="/api")
 PublicDB = Annotated[Connection, Depends(public_db, scope="function")]
@@ -33,7 +36,7 @@ def public_menus(request: Request, db: PublicDB):
 @router.post("/orders", status_code=201)
 def mobile_order(body: payload.OrderInput, key: Key, request: Request):
     throttle(request, "ORDER", 10)
-    with transaction(engine(request), write=True) as db:
+    with request_db(request, write=True) as db:
         return service.create_order(db, "MOBILE", key, body.items)
 
 
@@ -50,7 +53,7 @@ def login(body: payload.Login, request: Request, response: Response):
 @router.post("/admin/logout")
 def logout(request: Request, response: Response):
     same_origin(request)
-    with transaction(engine(request), write=True) as db:
+    with request_db(request, write=True) as db:
         active = authenticate(db, request.cookies.get(COOKIE))
         db.execute(update(admin_sessions).where(admin_sessions.c.id == active["id"])
                    .values(revoked_at=utc_now()))
@@ -71,14 +74,19 @@ def admin_menus(db: AdminDB):
 @router.post("/admin/menus", status_code=201)
 def create_menu(body: payload.MenuInput, db: AdminDB):
     menu_id = db.execute(insert(menus).values(**body.model_dump())).inserted_primary_key[0]
+    mark_changed(db, "inventory")
     return dict(service.get_row(db, menus, menu_id))
 
 
 @router.patch("/admin/menus/{id}")
 def patch_menu(id: ResourceId, body: payload.MenuPatch, db: AdminDB):
-    service.get_row(db, menus, id)
-    versioned(db, menus, (menus.c.id == id,), body.expected_version,
-              **body.model_dump(exclude_unset=True, exclude={"expected_version"}))
+    menu = service.get_row(db, menus, id)
+    if menu["version"] != body.expected_version:
+        raise conflict()
+    changes = body.model_dump(exclude_unset=True, exclude={"expected_version"})
+    if any(menu[key] != value for key, value in changes.items()):
+        versioned(db, menus, (menus.c.id == id,), body.expected_version, **changes)
+        mark_changed(db, "inventory")
     return dict(service.get_row(db, menus, id))
 
 
@@ -104,7 +112,10 @@ def close_orders(db: AdminDB):
 
 @router.post("/admin/business/close")
 def close_business(db: AdminDB, body: payload.CloseBusiness | None = None):
-    return service.change_business(db, "close", confirm_unpaid=bool(body and body.confirm_unpaid))
+    return service.change_business(
+        db, "close", confirm_unpaid=bool(body and body.confirm_unpaid),
+        confirmed_unpaid_ids=body.confirmed_unpaid_ids if body else None,
+    )
 
 
 @router.get("/admin/orders")

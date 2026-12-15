@@ -10,7 +10,7 @@
 - 운영 DB와 SQLite online backup은 저장소 밖 EBS에 둔다. SQLite 백업은 매일 04:10 KST에 생성해 14일 보관하고 DLM 스냅샷은 매일 04:40 KST에 시작하도록 예약해 최근 7개를 보존한다. 관리자 화면 CSV는 월 1회 별도 보관한다.
 - Elastic IP, S3 업로드, EC2 인스턴스 역할, 서버 AWS CLI는 사용하지 않는다. DLM 서비스 역할은 스냅샷 정책에 사용한다.
 
-**Phase 3**에서 손님 주문·번호 조회와 운영자 메뉴·재고·영업·통합 주문 화면을 제공한다.
+**Phase 4**에서 운영자 실시간 대기열, 결제 기록, 영업 마감·종료, 매출 이력, CSV 내보내기와 운영 설정을 제공한다.
 
 [개발 명세](docs/FOODTRUCK_DEVELOPMENT_PLAN.md) · [배포 명세](docs/FOODTRUCK_AWS_DEPLOYMENT.md) · [작업 규칙](AGENTS.md) · [검토 및 개발 기록](docs/DEV_LOG.md)
 
@@ -107,7 +107,7 @@ foreach ($service in 'backend','frontend') {
 
 [손님](http://localhost/)과 [운영자](http://localhost/admin) 경로에서 주문과 운영 화면을 연다. /api/health는 프로세스 생존 여부를, /api/ready는 기존 WAL DB와 Alembic head 일치를 검사한다. 실패 시 ready는 503이다. 최초 마이그레이션 전에는 frontend가 backend 준비를 기다리므로 먼저 마이그레이션한다. CLI로 관리자를 생성하거나 비밀번호를 변경할 수 있다. 백업과 DB 무결성 명령은 Phase 5에서 구현한다.
 
-## Phase 3 화면과 테스트
+## 화면과 테스트
 
 | 화면 | 경로 |
 |---|---|
@@ -118,7 +118,9 @@ foreach ($service in 'backend','frontend') {
 | 통합 주문 대기열 | `/admin` |
 | 현장 주문 | `/admin/new-order` |
 | 메뉴·재고 관리 | `/admin/menus` |
-| 영업 관리 | `/admin/business` |
+| 영업 시작·마감·종료 | `/admin/business` |
+| 주문·매출 이력 및 CSV | `/admin/history` |
+| 계좌 안내·주문 수량 한도 | `/admin/settings` |
 
 위 Windows 절차의 기본 주소는 [http://localhost/](http://localhost/)다. 관리자 비밀번호는 CLI에서 직접 입력한다. 관리자 계정이 이미 있으면 기존 비밀번호로 로그인한다. 비밀번호를 잊었을 때는 `python -m app.cli reset-admin-password`를 사용한다.
 
@@ -127,7 +129,7 @@ foreach ($service in 'backend','frontend') {
 위의 `Invoke-FoodTruckCompose` 함수를 정의한 별도 PowerShell 창에서 미리보기 프로젝트를 실행한다. 이 창에서만 DB와 포트를 지정한다. 기존 미리보기 프로젝트의 데이터를 보존하려면 새 이름과 경로를 사용한다.
 
 ```powershell
-$preview = "$HOME/FoodTruckPhase3Preview".Replace('\','/')
+$preview = "$HOME/FoodTruckPhase4Preview".Replace('\','/')
 if (Test-Path $preview) { throw 'Choose a new preview directory' }
 foreach ($directory in 'db','backups','caddy/data','caddy/config') {
     New-Item -ItemType Directory "$preview/$directory" | Out-Null
@@ -154,13 +156,13 @@ Invoke-FoodTruckCompose -f $previewConfig up -d --wait
 
 1. [운영자 로그인](http://localhost:8084/admin/login) 후 **메뉴·재고**에서 예시 메뉴를 추가한다. **영업 관리**에서 활성 메뉴별 초기 재고를 입력하고 영업을 시작한다. 품절을 확인할 메뉴의 초기 재고는 0으로 입력한다.
 2. [손님 메뉴](http://localhost:8084/)에서 수량을 조절해 주문하고, 운영자 화면의 **현장 주문**에서 두 번째 주문을 접수한다.
-3. 운영자 **주문 대기열**의 **목록 새로고침**으로 이어지는 주문 번호를 확인한다. 모바일 주문의 **조리 시작**, **조리 완료**를 누르면 손님 주문 화면이 다음 조회에서 바뀐다.
-4. 다른 접수 주문을 사유와 함께 취소하고 **메뉴·재고**에서 수량 복원을 확인한다. [번호 조회](http://localhost:8084/lookup)에서 현장 주문 번호와 조리 상태를 확인한다.
-5. 모바일 폭 360px에서 주요 버튼과 가로 스크롤을 확인한다. 네트워크를 잠시 끊어 오류 상태를 확인하고, 결과 확인 전 새로고침했다면 같은 탭에서 **같은 주문으로 다시 확인**을 누른다.
+3. 운영자 **주문 대기열**에서 연결 상태가 **연결됨**인지 확인한다. 별도 손님 탭에서 주문하면 목록에 **새 주문**으로 표시된다. **조리 시작**, **조리 완료** 후 운영자가 테스트용으로 **결제 기록 → 수단 선택 → 결제 기록 확인**을 누르면 손님 주문 화면이 다음 조회에서 결제 완료로 바뀐다.
+4. **영업 관리 → 주문 마감**을 누른다. 접수·조리 중 주문을 처리하고 완료·미결제 주문이 있으면 목록과 합계를 확인한 뒤 **영업 종료**를 누른다.
+5. **종료 회차 이력 열기**로 매출을 확인한다. 월말에는 시작·종료 영업일을 그 달의 첫날과 마지막 날로 선택하고 **전체 회차 → CSV 다운로드**를 사용한다. CSV는 운영자 장부 보존용이다. SQLite 데이터 복구에는 online backup 파일을 사용한다.
 
 작업이 끝나면 그 창에서 `Invoke-FoodTruckCompose -f $previewConfig down`으로 미리보기 프로젝트를 종료한다. DB는 외부 디렉터리에 보존된다.
 
-브라우저 자동화 검증은 `tests/browser/phase3.cjs`에 있다. Node.js와 `playwright-core`, Chrome이 있는 검증 환경에서 빈 메뉴 테이블과 테스트 관리자가 있는 별도 루프백 프로젝트를 사용한다. `FOODTRUCK_TEST_URL`, `FOODTRUCK_TEST_PASSWORD`, `FOODTRUCK_TEST_CAPTURES`를 설정하고 `node tests/browser/phase3.cjs`를 실행한다. Chrome 경로가 필요한 환경에서는 `FOODTRUCK_CHROME`도 지정한다. 활성 회차 도중 추가·재활성화한 메뉴의 재고가 아직 없으면 품절로 표시된다. 다음 회차에 초기 재고를 지정할 수 있다.
+브라우저 자동화는 `tests/browser/phase3.cjs`의 M1~M3과 `tests/browser/phase4.cjs`의 M4 및 운영 흐름으로 나뉜다. Phase 4 자동화는 별도 테스트 Compose 프로젝트의 backend만 다루는 PowerShell 제어 파일(`FOODTRUCK_TEST_CONTROL`)이 필요하다. 제어 파일은 `restart`, `recreate`, `snapshot`, `expire`를 지원한다. 수동 검수는 위 절차를 사용한다. Node.js와 `playwright-core`, Chrome이 있는 검증 환경에서 빈 메뉴 테이블과 테스트 관리자가 있는 별도 루프백 프로젝트를 사용한다. `FOODTRUCK_TEST_URL`, `FOODTRUCK_TEST_PASSWORD`, `FOODTRUCK_TEST_CAPTURES`를 설정하고 `node tests/browser/phase3.cjs`를 실행한다. Chrome 경로가 필요한 환경에서는 `FOODTRUCK_CHROME`도 지정한다. 활성 회차 도중 추가·재활성화한 메뉴의 재고가 아직 없으면 품절로 표시된다. 다음 회차에 초기 재고를 지정할 수 있다.
 
 ## 운영 설정 차이
 

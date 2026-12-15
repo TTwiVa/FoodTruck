@@ -67,6 +67,7 @@ class Mobile(Payload):
 
 class CloseBusiness(Payload):
     confirm_unpaid: bool = False
+    confirmed_unpaid_ids: list[IntId] | None = None
 
 
 class OrderItem(Payload):

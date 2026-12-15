@@ -62,6 +62,10 @@ export interface AdminOrder extends Omit<OrderDetail, 'payment_instructions'> {
   id: number
   created_at: string
   source: 'MOBILE' | 'WALK_IN'
+  payment_method: 'CARD' | 'BANK_TRANSFER' | null
+  cooking_at: string | null
+  completed_at: string | null
+  paid_at: string | null
 }
 
 export interface SessionOption {

@@ -54,7 +54,7 @@ def order_details(publicId: str, request: Request):
             fields.menu_name, fields.unit_label, fields.unit_price, fields.quantity,
         ).where(fields.order_id == order["id"]).order_by(fields.id)).mappings()
         payment_instructions = None
-        if order["status"] == "COMPLETED":
+        if order["status"] == "COMPLETED" and order["payment_status"] == "UNPAID":
             bank_fields = shop_settings.c
             account = db.execute(select(
                 bank_fields.bank_name, bank_fields.bank_account, bank_fields.account_holder,

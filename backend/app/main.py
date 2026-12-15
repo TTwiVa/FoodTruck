@@ -7,12 +7,15 @@ from starlette.exceptions import HTTPException
 
 from app.api.customer import router as customer_router
 from app.api.dependencies import RateLimits
+from app.api.events import router as events_router
+from app.api.operations import router as operations_router
 from app.api.ordering import router as ordering_router
 from app.api.status import router as status_router
 from app.api.transport import ApiTransport, error_response
 from app.core.config import database_path, production
 from app.core.errors import ApiError
 from app.db.connection import engine_for, ready
+from app.services.events import EventHub
 
 
 @asynccontextmanager
@@ -23,6 +26,7 @@ async def lifespan(app: FastAPI):
         raise RuntimeError("Database unavailable or migration required")
     app.state.engine = engine
     app.state.rates = RateLimits()
+    app.state.events = EventHub()
     try:
         yield
     finally:
@@ -37,6 +41,8 @@ app.add_middleware(ApiTransport)
 app.include_router(status_router)
 app.include_router(ordering_router)
 app.include_router(customer_router)
+app.include_router(events_router)
+app.include_router(operations_router)
 
 
 @app.exception_handler(ApiError)

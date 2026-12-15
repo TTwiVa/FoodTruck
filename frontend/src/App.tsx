@@ -1,5 +1,6 @@
 import { Link, NavLink, Outlet, Route, Routes, useLocation } from 'react-router'
 import { AdminBusiness, AdminLayout, AdminLogin, AdminMenus, AdminQueue, WalkIn } from './pages/Admin'
+import { AdminHistory, AdminSettings } from './pages/Operations'
 import { CustomerLookup, CustomerMenu, CustomerOrder } from './pages/Customer'
 
 function Shell() {
@@ -32,6 +33,8 @@ export default function App() {
         <Route path="new-order" element={<WalkIn />} />
         <Route path="menus" element={<AdminMenus />} />
         <Route path="business" element={<AdminBusiness />} />
+        <Route path="history" element={<AdminHistory />} />
+        <Route path="settings" element={<AdminSettings />} />
       </Route>
       <Route path="*" element={<h1>페이지를 찾을 수 없습니다.</h1>} />
     </Route>

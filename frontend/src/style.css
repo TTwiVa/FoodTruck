@@ -102,6 +102,19 @@ label.check { display: flex; align-items: center; gap: .45rem; min-height: 44px;
 .compact { max-width: 31rem; }
 .login-panel { margin-inline: auto; }
 .add-menu { margin-bottom: 1rem; }
+.queue-card.new-order { border-color: #a95539; box-shadow: inset .25rem 0 #a95539; }
+.history-filter { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; }
+.history-filter form { align-items: end; }
+.history-filter label { min-width: min(100%, 10rem); }
+.sales { margin-block: 1rem; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .75rem; margin-bottom: 0; }
+.stats > div { border: 1px solid var(--line); border-radius: .65rem; padding: .75rem; overflow-wrap: anywhere; }
+.stats dt, .timeline dt { color: var(--muted); font-size: .85rem; }
+.stats dd { margin: .3rem 0 0; font-size: 1.15rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.stats .sales-paid { background: #e4eee2; color: #29543c; }
+.timeline { display: flex; flex-wrap: wrap; gap: .65rem 1rem; }
+.timeline dd { margin: .2rem 0 0; font-size: .86rem; }
+.pages { justify-content: center; margin-block: 1rem; }
 .foot { padding-block: .7rem 1.25rem; border-top: 1px solid var(--line); }
 .foot a { display: inline-flex; align-items: center; min-height: 44px; color: var(--muted); }
 @media (max-width: 840px) {

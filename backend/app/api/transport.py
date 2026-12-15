@@ -17,7 +17,9 @@ class ApiTransport:
 
         async def no_cache(message):
             if message["type"] == "http.response.start":
-                message["headers"] = [*message.get("headers", []), (b"cache-control", b"no-store")]
+                headers = message.setdefault("headers", [])
+                if scope["path"] != "/api/admin/events" or message["status"] != 200:
+                    headers.append((b"cache-control", b"no-store"))
             await send(message)
 
         if scope["method"] in ("POST", "PATCH"):

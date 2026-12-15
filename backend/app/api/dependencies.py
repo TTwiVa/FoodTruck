@@ -1,4 +1,5 @@
 from collections import OrderedDict
+from contextlib import contextmanager
 import os
 from threading import Lock
 from time import monotonic
@@ -38,12 +39,22 @@ def public_db(request: Request):
         yield db
 
 
+@contextmanager
+def request_db(request: Request, *, write=False):
+    with transaction(engine(request), write=write) as db:
+        yield db
+        changes = db.info.pop("changed", ())
+    if changes:
+        request.app.state.events.publish(changes)
+
+
 def admin_db(request: Request):
     write = request.method != "GET"
     if write:
         same_origin(request)
-    with transaction(engine(request), write=write) as db:
-        authenticate(db, request.cookies.get(COOKIE))
+    with request_db(request, write=write) as db:
+        session = authenticate(db, request.cookies.get(COOKIE))
+        db.info["admin_id"] = session["admin_id"]
         yield db
 
 
