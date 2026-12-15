@@ -98,3 +98,11 @@ T06·T07을 위해 상태 변경·취소 및 영업 종료 제약을 먼저 적�
 - PASS · Windows local-compose 실행기로 개발·운영 Compose 구성을 검사하고 두 이미지를 빌드했다. tsc --noEmit 및 Vite production 빌드 통과. 기존 React Router 모듈 지시문 경고 1건. 로컬 개발 Compose 양쪽 healthy, 직접 SPA 경로 7개와 Caddy health·ready HTTP 200, 기존 개발 DB 건수·revision 유지. 이미지 경로 및 Git 제외 규칙에서 DB·WAL·백업·비밀 미포함 확인.
 - PASS · 독립 백엔드를 중지해 Caddy의 실제 502 오류를 발생시켰다. Caddy와 Uvicorn 로그에 테스트 주문 public_id 전체가 없고 200 상세는 no-store임을 확인했다.
 - NOT_RUN · 운영자 SSE, 실제 결제 기록과 연동, 영업 마감·종료 UX, 이력·CSV, 백업·복구 및 AWS 배포.
+
+## 2026-12-15 · 배포 명세 v1.4 동기화
+
+사용자가 갱신한 개발 v1.2와 배포 v1.4를 반영했다. AGENTS.md 및 README의 현재 정책을 자동 공인 IPv4와 수동 DNS, EBS gp3 16GiB, 04:10 KST 서버 내 SQLite 백업(14일), 04:40 KST DLM 스냅샷(7개), 월 1회 CSV로 동기화했다. DLM 서비스 역할은 EC2 인스턴스 역할과 별개다. 실행 설정과 예제 환경변수에서 Elastic IP, S3 업로드와 서버 AWS CLI 사용 지시가 없음을 확인했다.
+
+배포 명세 상단과 4.0은 EC2 생성과 SSH 22 설정을 완료로 표시하지만 상단의 기존 문장에는 리소스 미생성, 4.1에는 SSH 22 추가 필요가 남아 있다. 사용자 문구와 체크리스트를 보존했다. AWS는 조회 또는 변경하지 않았으며 실제 상태는 미검증이다.
+
+- PASS · git diff, git diff --check, 스테이징 파일과 비밀 패턴 검토.

@@ -2,7 +2,7 @@
 
 - 작성일: 2026-12-15 (v1.2: 운영 서버 t3.micro / Ubuntu 26.04 x86_64 반영)
 - 대상: Codex (구현 에이전트)
-- 배포 명세: `FOODTRUCK_AWS_DEPLOYMENT.md`
+- 배포 명세: `FOODTRUCK_AWS_DEPLOYMENT.md` (v1.4)
 - 목표: 개인이 운영하는 푸드트럭 한 대의 현장/모바일 주문, 재고, 조리 상태, 결제 기록, 영업 이력을 **혼자 만들고 혼자 운영할 수 있는 수준**의 단순한 웹서비스로 관리한다.
 - 본 문서는 구현 계약이다. 실제 메뉴·가격·계좌·도메인 등 미확정 데이터는 운영 설정으로 분리한다.
 
@@ -312,7 +312,7 @@ CLI 계약 (`python -m app.cli`):
 
 ## 14. Codex 시작 프롬프트
 
-> 현재 저장소의 AGENTS.md와 `docs/FOODTRUCK_DEVELOPMENT_PLAN.md`(v1.2), `docs/FOODTRUCK_AWS_DEPLOYMENT.md`(v1.2)를 모두 읽어라. 운영 서버는 t3.micro(RAM 1GiB), Ubuntu 26.04 LTS, x86_64이다. 개발 명세를 기준으로 Phase 0부터 구현하라. 기존 변경을 보존하고, 문서에 없는 기능은 추가하지 마라. 핵심은 현장/모바일 통합 주문, SQLite 원자적 재고·번호 처리, idempotency, 운영자 SSE + 손님 화면 주기 조회, 운영자 결제 기록, 영업 이력/CSV, 백업 CLI, Docker Compose다. 손님 소유권은 public_id URL로만 처리하고 PIN/claim/손님 결제 수단 선택은 구현하지 마라. 실제 결제와 AWS 리소스 생성은 하지 마라. 각 Phase마다 테스트, DEV_LOG 기록, 종료 게이트를 확인하고 실패/미실행 항목을 숨기지 마라.
+> 현재 저장소의 AGENTS.md와 `docs/FOODTRUCK_DEVELOPMENT_PLAN.md`(v1.2), `docs/FOODTRUCK_AWS_DEPLOYMENT.md`(v1.4)를 모두 읽어라. 운영 서버는 t3.micro(RAM 1GiB), Ubuntu 26.04 LTS, x86_64이다. 개발 명세를 기준으로 Phase 0부터 구현하라. 기존 변경을 보존하고, 문서에 없는 기능은 추가하지 마라. 핵심은 현장/모바일 통합 주문, SQLite 원자적 재고·번호 처리, idempotency, 운영자 SSE + 손님 화면 주기 조회, 운영자 결제 기록, 영업 이력/CSV, 백업 CLI, Docker Compose다. 손님 소유권은 public_id URL로만 처리하고 PIN/claim/손님 결제 수단 선택은 구현하지 마라. 실제 결제와 AWS 리소스 생성은 하지 마라. 각 Phase마다 테스트, DEV_LOG 기록, 종료 게이트를 확인하고 실패/미실행 항목을 숨기지 마라.
 
 ## 15. 공식 기술 참고
 
