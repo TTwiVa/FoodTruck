@@ -8,18 +8,18 @@
 - 주문 소유권은 128비트 이상 난수 public_id URL로만 확인한다. PIN·claim·고객 세션·손님 결제 수단 선택·demo/manual은 제외한다. 준비 완료 후 운영자만 카드 또는 계좌이체 사실을 기록한다.
 - 승인 후 배포 계획은 24시간 EC2, EBS, Elastic IP, 매일 S3 자동 백업이다.
 
-**Phase 0**에서 구조와 검증 기준을 확정했다. 실행 가능한 앱과 Compose 설정은 Phase 1에서 추가한다.
+**Phase 1**에서 로컬 실행 환경과 연결 확인 화면을 제공한다. 주문과 운영 기능은 후속 단계에서 추가한다.
 
 [개발 명세](docs/FOODTRUCK_DEVELOPMENT_PLAN.md) · [배포 명세](docs/FOODTRUCK_AWS_DEPLOYMENT.md) · [작업 규칙](AGENTS.md) · [검토 및 개발 기록](docs/DEV_LOG.md)
 
 ## 디렉터리와 의존성
 
-아래는 단계별로 채울 구조다. 현재 두 서비스 폴더에는 빌드 입력 제한 규칙만 있다.
+아래는 단계별로 채울 구조다. 배포 스크립트는 후속 단계에서 추가한다.
 
 ```text
 FoodTruck/
   AGENTS.md  README.md  .gitignore  .dockerignore
-  .env.example  compose.yaml
+  .env.example  compose.yaml  compose.production.yaml
   frontend/
     .dockerignore  Dockerfile  Caddyfile  package.json  package-lock.json
     src/{pages,components,hooks,api,types}/
@@ -28,14 +28,14 @@ FoodTruck/
     migrations/  tests/
     app/{api,models,schemas,services,core,db}/
     app/main.py  app/cli.py
-  scripts/{deploy.sh,backup.sh,restore.sh}
+  scripts/{local-compose.ps1,deploy.sh,backup.sh,restore.sh}
 
   docs/{FOODTRUCK_DEVELOPMENT_PLAN.md,FOODTRUCK_AWS_DEPLOYMENT.md,DEV_LOG.md}
 ```
 
 - frontend는 React, TypeScript, React Router와 Vite로 빌드한다. Caddy가 정적 파일 및 동일 출처 /api REST·SSE 요청을 처리한다. PUBLIC_BASE_URL은 QR 생성과 Origin 검증용이다.
 - backend는 Python 3.12, FastAPI, Uvicorn 1 worker, SQLAlchemy 2, Alembic, Pydantic을 쓴다. 8000은 내부 전용이다. API 기준은 개발 명세 §8이며 구현 시 OpenAPI·프론트 타입을 함께 검증한다.
-- Phase 1에서 양쪽 아키텍처의 호환성을 확인하고 Python 버전 고정 목록과 npm 잠금 파일을 추가한다. 장기 서비스는 위 두 개뿐이다.
+- Python 의존성은 requirements.txt, npm 의존성은 package-lock.json, 베이스 이미지는 digest로 고정한다. 장기 서비스는 위 두 개뿐이다.
 
 ## 데이터 경계
 
@@ -62,3 +62,51 @@ FoodTruck/
 | 4 | 운영자 SSE, 결제 기록, 종료·이력·CSV·설정. T10, M4로 결제 제약과 재연결 확인 |
 | 5 | 백업·복구 CLI와 보안·ARM64 빌드. T11~T12로 영속성·복원 확인 |
 | 6 | 승인 후 AWS 배포, HTTPS·재부팅·S3 자동 백업 검증, M5 실제 휴대폰 및 §13.3 부하 확인 |
+
+## Windows 로컬 실행
+
+Docker Desktop의 Linux 컨테이너와 Compose v2.39.4에서 검증했다. 호스트 Python이나 Node 설치는 필요 없다. 최초 설정에서만 아래 명령을 실행한다. 기존 .env나 데이터 폴더는 재사용 여부를 먼저 확인한다.
+
+```powershell
+$base = "$HOME/FoodTruckLocal".Replace('\','/')
+if ((Test-Path .env) -or (Test-Path $base)) { throw 'Check existing settings and data first' }
+foreach ($dir in 'db','backups','caddy/data','caddy/config') {
+    New-Item -ItemType Directory "$base/$dir" | Out-Null
+}
+$bytes = New-Object byte[] 32
+[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+$template = [IO.File]::ReadAllText((Join-Path $PWD '.env.example'))
+[IO.File]::WriteAllText((Join-Path $PWD '.env'), $template.Replace('C:/FoodTruckLocal',$base).Replace('APP_SECRET=',"APP_SECRET=$([Convert]::ToBase64String($bytes))"))
+```
+
+Windows에서는 아래 실행기를 사용한다. Docker Desktop이 create_host_path=false에도 누락 경로를 생성하는 사례가 있어 실행기가 호스트 경로와 개발 설정을 먼저 확인한다. 원시 docker compose 명령은 이 확인을 건너뛴다.
+
+```powershell
+function Invoke-FoodTruckCompose {
+    powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\local-compose.ps1 @args
+    if ($LASTEXITCODE) { throw 'Compose failed' }
+}
+Invoke-FoodTruckCompose config --quiet
+Invoke-FoodTruckCompose build
+Invoke-FoodTruckCompose run --rm --no-deps backend alembic upgrade head
+Invoke-FoodTruckCompose up -d --wait
+Invoke-FoodTruckCompose ps
+Invoke-FoodTruckCompose run --rm --no-deps -v "${PWD}/backend/tests:/srv/tests:ro" backend python -m pytest -q -p no:cacheprovider tests
+```
+
+사내 TLS 인증서가 필요한 환경은 build 단계에서만 다음 명령으로 대체한다. 신뢰한 공개 CA의 PEM 경로를 $ca에 지정한다. 빌드 비밀 마운트는 이미지에 저장되지 않는다.
+
+```powershell
+foreach ($service in 'backend','frontend') {
+    docker buildx build --load --secret "id=build_ca,src=$ca" -t "foodtruck-${service}:local" "./$service"
+    if ($LASTEXITCODE) { throw 'Build failed' }
+}
+```
+
+[손님](http://localhost/)과 [운영자](http://localhost/admin) 경로에서 연결 상태를 확인한다. /api/health는 프로세스 생존 여부를, /api/ready는 기존 WAL DB와 Alembic head 일치를 검사한다. 실패 시 ready는 503이다. 최초 마이그레이션 전에는 frontend가 backend 준비를 기다리므로 먼저 마이그레이션한다. CLI는 --help만 제공하고 미구현 명령은 실패로 종료한다.
+
+## 운영 설정 차이
+
+배포 명세 §6의 운영 .env에 `COMPOSE_FILE=compose.yaml:compose.production.yaml`을 추가한다(Linux). 또는 모든 운영 명령에 `-f compose.yaml -f compose.production.yaml`을 사용한다. 기본 구성은 127.0.0.1:80이며 운영 구성은 80/443을 게시한다. APP_VERSION은 Git short SHA, PUBLIC_HOST는 도메인, PUBLIC_BASE_URL은 해당 HTTPS origin, ACME_EMAIL은 운영자 주소로 지정한다. 전용 네트워크에 다른 서비스를 연결하지 않는다.
+
+APP_SECRET은 32바이트 이상 난수로 생성해 별도 보관한다. Phase 2에서 키 교체 시 관리자 세션만 무효화하고 주문 데이터는 보존하도록 구현·검증할 예정이다. 운영에서는 잘못된 HTTPS 주소·비밀 길이·DB 경로·revision을 거부한다. 마이그레이션은 명시적 명령으로만 실행한다.

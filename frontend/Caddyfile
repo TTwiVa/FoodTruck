@@ -1,0 +1,33 @@
+{
+	email {$ACME_EMAIL}
+}
+
+http://127.0.0.1:8081 {
+	bind 127.0.0.1
+	root * /srv
+	file_server
+}
+
+{$PUBLIC_HOST} {
+	root * /srv
+	@notsse not path /api/admin/events
+	encode @notsse gzip
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+	}
+	@api path /api /api/*
+	handle @api {
+		reverse_proxy backend:8000 {
+			flush_interval -1
+			transport http {
+				compression off
+			}
+		}
+	}
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
+}

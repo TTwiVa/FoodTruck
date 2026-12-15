@@ -1,0 +1,6 @@
+services:
+  backend:
+    environment:
+      APP_ENV: production
+  frontend:
+    ports: !override ['80:80', '443:443']
