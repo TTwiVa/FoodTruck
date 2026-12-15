@@ -1,19 +1,39 @@
-import { NavLink, Route, Routes } from 'react-router'
-import StatusPage from './pages/StatusPage'
+import { Link, NavLink, Outlet, Route, Routes, useLocation } from 'react-router'
+import { AdminBusiness, AdminLayout, AdminLogin, AdminMenus, AdminQueue, WalkIn } from './pages/Admin'
+import { CustomerLookup, CustomerMenu, CustomerOrder } from './pages/Customer'
+
+function Shell() {
+  const { pathname } = useLocation()
+  const admin = pathname === '/admin' || pathname.startsWith('/admin/')
+  return <>
+    <header className="masthead"><div className="wrap bar">
+      <Link to="/" className="brand"><span className="brand-mark" aria-hidden="true">F</span>FoodTruck</Link>
+      <nav aria-label={admin ? '공개 메뉴' : '손님 메뉴'}>
+        {admin ? <NavLink to="/" end>손님 메뉴</NavLink> : <>
+          <NavLink to="/" end>메뉴</NavLink>
+          <NavLink to="/lookup">번호 조회</NavLink>
+        </>}
+      </nav>
+    </div></header>
+    <main className={'wrap content ' + (admin ? 'operator' : 'customer')}><Outlet /></main>
+    <footer className="wrap foot">{!admin && <Link to="/admin">운영자 화면</Link>}</footer>
+  </>
+}
 
 export default function App() {
-  return <main>
-    <header>
-      <strong>FoodTruck</strong>
-      <nav aria-label="화면 선택">
-        <NavLink to="/" end>손님</NavLink>
-        <NavLink to="/admin">운영자</NavLink>
-      </nav>
-    </header>
-    <Routes>
-      <Route path="/" element={<StatusPage title="손님 화면" />} />
-      <Route path="/admin" element={<StatusPage title="운영자 화면" />} />
+  return <Routes>
+    <Route element={<Shell />}>
+      <Route index element={<CustomerMenu />} />
+      <Route path="lookup" element={<CustomerLookup />} />
+      <Route path="orders/:publicId" element={<CustomerOrder />} />
+      <Route path="admin/login" element={<AdminLogin />} />
+      <Route path="admin" element={<AdminLayout />}>
+        <Route index element={<AdminQueue />} />
+        <Route path="new-order" element={<WalkIn />} />
+        <Route path="menus" element={<AdminMenus />} />
+        <Route path="business" element={<AdminBusiness />} />
+      </Route>
       <Route path="*" element={<h1>페이지를 찾을 수 없습니다.</h1>} />
-    </Routes>
-  </main>
+    </Route>
+  </Routes>
 }

@@ -1,4 +1,4 @@
-# FoodTruck Phase 2 API
+# FoodTruck Phase 3 API
 
 같은 Origin의 JSON API이며 기본 경로는 `/api`다. 개발 환경의 [Swagger UI](http://localhost/api/docs)와 [OpenAPI JSON](http://localhost/api/openapi.json)에서 요청 스키마를 확인할 수 있다.
 
@@ -8,11 +8,14 @@
 |---|---|
 | GET /health | 200 `{"status":"ok"}` |
 | GET /ready | 200 `{"status":"ready"}` 또는 DB·revision 검사 실패로 503 |
-| GET /business/status | `session_id`, `business_date`(KST), `status`, `mobile_enabled`. 활성 회차가 없으면 ID와 날짜는 null, 상태는 CLOSED |
+| GET /business/status | `session_id`, `business_date`(KST), `status`, `mobile_enabled`, `mobile_max_quantity`. 활성 회차가 없으면 ID와 날짜는 null, 상태는 CLOSED |
+| GET /business/sessions | 현재 회차 우선, 최근 회차 포함 최대 10개. `items`에는 `session_id,business_date,status`만 포함 |
 | GET /menus | `session_id`와 `items`. 활성 메뉴만 표시한다. 항목에 `id,name,unit_label,price,active,display_order,version,remaining_quantity,manual_sold_out,sold_out` 포함 |
 | POST /orders | 주문 생성, 201. 아래 공통 주문 형식 사용 |
+| GET /orders/{publicId} | `order_number,status,payment_status,total_price,version,items,payment_instructions`. 품목의 `menu_name,unit_label,unit_price,quantity`는 주문 시 스냅샷. 주문 없음 404 |
+| POST /orders/lookup | `session_id,order_number` → `order_number,status`만 반환. 주문 없음 404 |
 
-재고 행이 없으면 남은 재고와 수동 품절은 null, 품절 표시는 true다. 가격은 KRW 정수다. 고객 조회·상세 API는 Phase 3에 추가한다.
+재고 행이 없으면 남은 재고와 수동 품절은 null, 품절 표시는 true다. 가격은 KRW 정수다. 상세 응답 및 오류에 Cache-Control: no-store를 적용한다. 준비 완료 이후 등록된 계좌 정보 전체가 있으면 `payment_instructions`에 `bank_name,bank_account,account_holder`를 반환하고 그 외에는 null을 반환한다. 번호 조회에는 주문 URL, 금액, 결제 정보, 품목, 내부 ID가 포함되지 않는다.
 
 ## 관리자 인증
 
@@ -51,4 +54,4 @@
 
 ## 오류
 
-오류는 `{"error":{"code":"OUT_OF_STOCK","message":"재고가 부족합니다."}}` 구조다. 401은 인증, 403은 출처, 404는 리소스, 409는 재고·상태·버전·멱등성, 413은 크기, 422는 입력, 429는 요청 제한, 503은 DB 또는 일시적 서버 제약이다. IP별 기본 제한은 로그인 5회/분, 모바일 주문 10회/분, 공개 읽기 120회/분이며 `RATE_LIMIT_LOGIN`, `RATE_LIMIT_ORDER`, `RATE_LIMIT_READ`로 조정한다.
+오류는 `{"error":{"code":"OUT_OF_STOCK","message":"재고가 부족합니다."}}` 구조다. 401은 인증, 403은 출처, 404는 리소스, 409는 재고·상태·버전·멱등성, 413은 크기, 422는 입력, 429는 요청 제한, 503은 DB 또는 일시적 서버 제약이다. IP별 기본 제한은 로그인 5회/분, 모바일 주문 10회/분, 공개 읽기 120회/분, 번호 조회 30회/분이며 `RATE_LIMIT_LOGIN`, `RATE_LIMIT_ORDER`, `RATE_LIMIT_READ`, `RATE_LIMIT_LOOKUP`으로 조정한다.

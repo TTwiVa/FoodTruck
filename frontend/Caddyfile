@@ -1,5 +1,14 @@
 {
 	email {$ACME_EMAIL}
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+			}
+		}
+	}
 }
 
 http://127.0.0.1:8081 {

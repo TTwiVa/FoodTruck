@@ -8,7 +8,7 @@
 - 주문 소유권은 128비트 이상 난수 public_id URL로만 확인한다. PIN·claim·고객 세션·손님 결제 수단 선택·demo/manual은 제외한다. 준비 완료 후 운영자만 카드 또는 계좌이체 사실을 기록한다.
 - 운영 대상은 EC2 t3.micro의 Ubuntu 26.04 LTS AMD64다. ARM64 호환을 유지하며 Dockerfile과 Compose에서 플랫폼을 고정하지 않는다. 배포 구성은 24시간 EC2, EBS, Elastic IP 및 매일 S3 자동 백업이다.
 
-**Phase 2**에서 관리자 인증과 메뉴·재고·영업 회차·주문 백엔드를 제공한다. 로컬 웹의 손님·운영자 페이지는 연결 상태를 표시한다.
+**Phase 3**에서 손님 주문·번호 조회와 운영자 메뉴·재고·영업·통합 주문 화면을 제공한다.
 
 [개발 명세](docs/FOODTRUCK_DEVELOPMENT_PLAN.md) · [배포 명세](docs/FOODTRUCK_AWS_DEPLOYMENT.md) · [작업 규칙](AGENTS.md) · [검토 및 개발 기록](docs/DEV_LOG.md)
 
@@ -103,44 +103,62 @@ foreach ($service in 'backend','frontend') {
 }
 ```
 
-[손님](http://localhost/)과 [운영자](http://localhost/admin) 경로에서 연결 상태를 확인한다. /api/health는 프로세스 생존 여부를, /api/ready는 기존 WAL DB와 Alembic head 일치를 검사한다. 실패 시 ready는 503이다. 최초 마이그레이션 전에는 frontend가 backend 준비를 기다리므로 먼저 마이그레이션한다. CLI로 관리자를 생성하거나 비밀번호를 변경할 수 있다. 백업과 DB 무결성 명령은 Phase 5에서 구현한다.
+[손님](http://localhost/)과 [운영자](http://localhost/admin) 경로에서 주문과 운영 화면을 연다. /api/health는 프로세스 생존 여부를, /api/ready는 기존 WAL DB와 Alembic head 일치를 검사한다. 실패 시 ready는 503이다. 최초 마이그레이션 전에는 frontend가 backend 준비를 기다리므로 먼저 마이그레이션한다. CLI로 관리자를 생성하거나 비밀번호를 변경할 수 있다. 백업과 DB 무결성 명령은 Phase 5에서 구현한다.
 
-## Phase 2 API 확인
+## Phase 3 화면과 테스트
 
-개발 환경에서는 [Swagger UI](http://localhost/api/docs)를 열 수 있다. [API 계약](docs/API_SPEC.md)에 인증, 요청 본문, 상태 코드가 정리되어 있다. 아래 예제는 별도 개발 DB에서 실행한다. 기존 개발 데이터를 사용 중이면 외부의 빈 디렉터리를 만들어 `DB_DIR`을 해당 경로로 설정한다.
+| 화면 | 경로 |
+|---|---|
+| 손님 메뉴 및 모바일 주문 | `/` |
+| 주문 상세 및 상태 갱신 | `/orders/:publicId` |
+| 현장 주문 번호 조회 | `/lookup` |
+| 관리자 로그인 | `/admin/login` |
+| 통합 주문 대기열 | `/admin` |
+| 현장 주문 | `/admin/new-order` |
+| 메뉴·재고 관리 | `/admin/menus` |
+| 영업 관리 | `/admin/business` |
+
+위 Windows 절차의 기본 주소는 [http://localhost/](http://localhost/)다. 관리자 비밀번호는 CLI에서 직접 입력한다. 관리자 계정이 이미 있으면 기존 비밀번호로 로그인한다. 비밀번호를 잊었을 때는 `python -m app.cli reset-admin-password`를 사용한다.
+
+### 별도 DB에서 전체 흐름 확인
+
+위의 `Invoke-FoodTruckCompose` 함수를 정의한 별도 PowerShell 창에서 미리보기 프로젝트를 실행한다. 이 창에서만 DB와 포트를 지정한다. 기존 미리보기 프로젝트의 데이터를 보존하려면 새 이름과 경로를 사용한다.
 
 ```powershell
-Invoke-FoodTruckCompose run --rm --no-deps backend alembic upgrade head
-Invoke-FoodTruckCompose run --rm --no-deps backend python -m app.cli create-admin
-Invoke-FoodTruckCompose run --rm --no-deps backend python -m app.cli seed-development
-Invoke-FoodTruckCompose up -d --wait
-```
-
-관리자 비밀번호는 터미널에서 두 번 입력한다. 개발 seed는 빈 메뉴 테이블에 예시 5개를 한 번만 생성한다. 관리자 한 명을 이미 등록했다면 `reset-admin-password`로 변경할 수 있다.
-
-```powershell
-$api = 'http://localhost/api'
-$origin = @{ Origin = 'http://localhost' }
-$entered = Read-Host '관리자 비밀번호' -AsSecureString
-$credential = [PSCredential]::new('admin', $entered)
-try {
-    Invoke-RestMethod -Method Post "$api/admin/login" -Headers $origin -ContentType application/json -SessionVariable adminSession -Body (@{password=$credential.GetNetworkCredential().Password} | ConvertTo-Json)
-} finally {
-    Remove-Variable entered,credential
+$preview = "$HOME/FoodTruckPhase3Preview".Replace('\','/')
+if (Test-Path $preview) { throw 'Choose a new preview directory' }
+foreach ($directory in 'db','backups','caddy/data','caddy/config') {
+    New-Item -ItemType Directory "$preview/$directory" | Out-Null
 }
-$menus = (Invoke-RestMethod "$api/menus").items
-$initial = @($menus | ForEach-Object { @{menu_id=$_.id; quantity=10} })
-Invoke-RestMethod -Method Post "$api/admin/business/open" -Headers $origin -WebSession $adminSession -ContentType application/json -Body (@{inventory=$initial} | ConvertTo-Json -Depth 4)
-$orderKey = [guid]::NewGuid().ToString()
-$orderBody = @{items=@(@{menu_id=$menus[0].id; quantity=1})} | ConvertTo-Json -Depth 4
-$receipt = Invoke-RestMethod -Method Post "$api/orders" -Headers @{'Idempotency-Key'=$orderKey} -ContentType application/json -Body $orderBody
-$receipt | Select-Object session_id,order_number,status
-$queued = (Invoke-RestMethod "$api/admin/orders" -WebSession $adminSession).items | Where-Object order_number -eq $receipt.order_number
-Invoke-RestMethod -Method Patch "$api/admin/orders/$($queued.id)/status" -Headers $origin -WebSession $adminSession -ContentType application/json -Body (@{status='COOKING'; expected_version=$queued.version} | ConvertTo-Json)
-Invoke-RestMethod -Method Post "$api/admin/logout" -Headers $origin -WebSession $adminSession
+$env:COMPOSE_PROJECT_NAME = 'foodtruck-preview'
+$env:DB_DIR = "$preview/db"
+$env:BACKUP_DIR = "$preview/backups"
+$env:CADDY_DIR = "$preview/caddy"
+$previewConfig = "$preview/compose.preview.yaml"
+@(
+    'services:'
+    '  frontend:'
+    "    ports: !override ['127.0.0.1:8084:80']"
+    '  backend:'
+    '    environment:'
+    '      PUBLIC_BASE_URL: http://localhost:8084'
+) | Set-Content -Encoding ascii $previewConfig
+
+Invoke-FoodTruckCompose -f $previewConfig config --quiet
+Invoke-FoodTruckCompose -f $previewConfig run --rm --no-deps backend alembic upgrade head
+Invoke-FoodTruckCompose -f $previewConfig run --rm --no-deps backend python -m app.cli create-admin
+Invoke-FoodTruckCompose -f $previewConfig up -d --wait
 ```
 
-응답을 받지 못한 주문을 재시도할 때는 같은 `$orderKey`와 `$orderBody`를 유지한다. 활성 회차 도중 추가·재활성화한 메뉴는 해당 회차에 재고 행이 없으면 품절로 표시되며, 다음 회차를 열 때 초기 재고를 지정할 수 있다.
+1. [운영자 로그인](http://localhost:8084/admin/login) 후 **메뉴·재고**에서 예시 메뉴를 추가한다. **영업 관리**에서 활성 메뉴별 초기 재고를 입력하고 영업을 시작한다. 품절을 확인할 메뉴의 초기 재고는 0으로 입력한다.
+2. [손님 메뉴](http://localhost:8084/)에서 수량을 조절해 주문하고, 운영자 화면의 **현장 주문**에서 두 번째 주문을 접수한다.
+3. 운영자 **주문 대기열**의 **목록 새로고침**으로 이어지는 주문 번호를 확인한다. 모바일 주문의 **조리 시작**, **조리 완료**를 누르면 손님 주문 화면이 다음 조회에서 바뀐다.
+4. 다른 접수 주문을 사유와 함께 취소하고 **메뉴·재고**에서 수량 복원을 확인한다. [번호 조회](http://localhost:8084/lookup)에서 현장 주문 번호와 조리 상태를 확인한다.
+5. 모바일 폭 360px에서 주요 버튼과 가로 스크롤을 확인한다. 네트워크를 잠시 끊어 오류 상태를 확인하고, 결과 확인 전 새로고침했다면 같은 탭에서 **같은 주문으로 다시 확인**을 누른다.
+
+작업이 끝나면 그 창에서 `Invoke-FoodTruckCompose -f $previewConfig down`으로 미리보기 프로젝트를 종료한다. DB는 외부 디렉터리에 보존된다.
+
+브라우저 자동화 검증은 `tests/browser/phase3.cjs`에 있다. Node.js와 `playwright-core`, Chrome이 있는 검증 환경에서 빈 메뉴 테이블과 테스트 관리자가 있는 별도 루프백 프로젝트를 사용한다. `FOODTRUCK_TEST_URL`, `FOODTRUCK_TEST_PASSWORD`, `FOODTRUCK_TEST_CAPTURES`를 설정하고 `node tests/browser/phase3.cjs`를 실행한다. Chrome 경로가 필요한 환경에서는 `FOODTRUCK_CHROME`도 지정한다. 활성 회차 도중 추가·재활성화한 메뉴의 재고가 아직 없으면 품절로 표시된다. 다음 회차에 초기 재고를 지정할 수 있다.
 
 ## 운영 설정 차이
 

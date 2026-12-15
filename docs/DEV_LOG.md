@@ -78,3 +78,23 @@ T06·T07을 위해 상태 변경·취소 및 영업 종료 제약을 먼저 적�
 - PASS · 최종 이미지 내 앱·마운트 경로에서 테스트·DB·환경 파일 및 임시 CA 부재 확인. 최초 검사에서 이미지에 없는 경로를 find가 실패로 처리하여 존재 경로만 검사하도록 수정했다. git check-ignore, git diff --check, git diff --cached --check, 스테이징 파일 및 비밀 패턴 검사.
 - NOT_RUN · 전체 손님 주문 화면·조회 API·폴링과 M1~M3, 운영자 SSE, 결제·CSV·백업, T08~T12 정식 인수, AWS 배포는 후속 단계다. 관리자 API 보안과 DB 재생성은 이 단계 범위에서 별도로 검증했다.
 - PASS · 현재 개발 Compose에 0002를 적용하고 backend·frontend healthy, /, /admin, /api/health, /api/ready, /api/docs HTTP 200을 확인했다. 검증용 메뉴와 주문은 분리한 DB에 생성했다.
+
+## 2026-12-15 · Phase 3
+
+기준은 v1.2와 Phase 2 커밋 2fa66bd다. 기존 주문 쓰기 트랜잭션과 migration 0002를 사용한다. 손님 메뉴·수량·합계, 접수 및 내 주문, 회차별 번호 조회와 관리자 로그인·대기열·현장 주문·메뉴·재고·영업 화면을 구현했다. 운영자 대기열은 진입·수동 새로고침·처리 후 다시 조회한다.
+
+- 번호 조회는 선택한 회차의 조리 상태와 주문 번호만 반환한다. 기존 영업 상태 API에는 종료된 회차가 없어서 최근 회차 10개를 공개하는 GET /api/business/sessions를 추가했다. 응답은 ID, 영업일, 영업 상태로 제한했다. GET /api/business/status의 모바일 수량 한도는 기존 주문 엔진과 같은 설정에서 읽는다.
+- 주문 상세는 난수 URL로 접근하며 품목 스냅샷과 상태를 반환한다. 준비 완료 뒤 등록된 계좌 정보가 있는 경우만 결제 안내에 포함한다. API 응답은 no-store이며 Caddy 오류 로그에서 요청 URI와 헤더를 제외한다.
+- 손님 메뉴 15초와 주문 5초 조회는 visibility 이벤트에서 중지·재개하며 요청 오류에는 5/10/30초 간격을 적용한다. 미확정 주문의 품목·키는 같은 탭의 sessionStorage에서 복구한다. 손님 최근 주문 URL은 localStorage에 최대 8개만 보관한다.
+
+### 검증
+
+- FAIL → PASS · 첫 pytest에서 앱 진입점의 RateLimits import가 누락되어 기동이 실패했다. 기존 import를 복원하고 최종 이미지에서 pytest를 다시 실행했다. 기존 28건과 신규 2건, 총 30건 통과. 기존 Starlette TestClient 경고 1건.
+- PASS · T08은 번호 조회 범위 제한, 접근 URL로 상세 조회, 미존재 404, 손님 상태 변경 차단, 조회별 요청 제한, no-store 검증. T09는 미인증 401, 출처 403, 만료·로그아웃과 브라우저의 운영 경로 인증 및 401 재로그인 검증.
+- PASS · M1은 Chrome 360px에서 수량 증감, 품절 비활성, 실제 주문과 상세, 가로 스크롤 없음 및 표시된 주요 버튼 높이 44px 이상 확인.
+- PASS · M2는 Chrome 네트워크 요청에서 15초 메뉴와 5초 주문 간격, 화면 복귀 즉시 갱신, SPA 이동 후 정리, 준비 완료·미결제 조회 유지와 취소·결제 완료 시 중단 확인. Headless Chrome의 탭 전환·창 최소화가 native visibility 상태를 변경하지 않아 백그라운드 전환은 브라우저 테스트에서 visibility 이벤트로 재현했다. 결제 완료만 응답 fixture로 검증했다.
+- PASS · M3은 오프라인 배너와 자동 복구, 동일 화면 연속 클릭에서 POST 1건, POST가 DB에 커밋된 뒤 응답이 유실된 채 새로고침, 같은 키와 본문 재시도 후 주문 1건 유지 확인.
+- PASS · 독립 Compose 프로젝트와 저장소 밖 SQLite에서 Chrome으로 관리자 로그인, 예시 메뉴 5개 등록, 영업 시작, 모바일 중단·재개, 모바일·현장 번호 001·002 연속 접수, 조리 시작·완료와 결제 안내, 품절 차단, 번호 조회, 취소 후 재고 복구를 확인했다. 추가 실행에서는 메뉴 가격 수정, 재고 증감 및 수동 품절 토글도 검증했다. 테스트 화면 3장을 저장소 밖에 캡처했다.
+- PASS · Windows local-compose 실행기로 개발·운영 Compose 구성을 검사하고 두 이미지를 빌드했다. tsc --noEmit 및 Vite production 빌드 통과. 기존 React Router 모듈 지시문 경고 1건. 로컬 개발 Compose 양쪽 healthy, 직접 SPA 경로 7개와 Caddy health·ready HTTP 200, 기존 개발 DB 건수·revision 유지. 이미지 경로 및 Git 제외 규칙에서 DB·WAL·백업·비밀 미포함 확인.
+- PASS · 독립 백엔드를 중지해 Caddy의 실제 502 오류를 발생시켰다. Caddy와 Uvicorn 로그에 테스트 주문 public_id 전체가 없고 200 상세는 no-store임을 확인했다.
+- NOT_RUN · 운영자 SSE, 실제 결제 기록과 연동, 영업 마감·종료 UX, 이력·CSV, 백업·복구 및 AWS 배포.

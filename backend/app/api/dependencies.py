@@ -34,7 +34,7 @@ def engine(request):
 
 
 def public_db(request: Request):
-    with transaction(engine(request), write=request.method == "POST") as db:
+    with transaction(engine(request)) as db:
         yield db
 
 

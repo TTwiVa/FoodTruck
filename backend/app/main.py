@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException
 
+from app.api.customer import router as customer_router
 from app.api.dependencies import RateLimits
 from app.api.ordering import router as ordering_router
 from app.api.status import router as status_router
@@ -35,6 +36,7 @@ app = FastAPI(lifespan=lifespan, docs_url="/api/docs" if development else None,
 app.add_middleware(ApiTransport)
 app.include_router(status_router)
 app.include_router(ordering_router)
+app.include_router(customer_router)
 
 
 @app.exception_handler(ApiError)

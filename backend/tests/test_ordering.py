@@ -350,3 +350,69 @@ def test_production_secure_cookie(shop, monkeypatch):
         result = login(client, password, {"Origin": origin})
         assert "Secure" in result.headers["set-cookie"]
         call(client, "GET", "/admin/me", 200)
+
+
+
+def test_t08_customer_scope(shop, monkeypatch):
+    client, db_path, password = shop
+    login(client, password)
+    item = menu(client, price=1730)
+    session = open_shop(client, {item: 3})
+    receipt = order(client, "customer", {item: 2})
+    path = "/api/orders/" + receipt["public_id"]
+    query = {"session_id": session["session_id"], "order_number": receipt["order_number"]}
+
+    sessions = call(client, "GET", "/business/sessions", 200)["items"]
+    assert sessions == [{key: session[key] for key in ("session_id", "business_date", "status")}]
+    with TestClient(main.app) as guest:
+        assert call(guest, "POST", "/orders/lookup", 200, json=query) == {
+            "order_number": 1, "status": "RECEIVED",
+        }
+        detail = guest.get(path)
+        assert detail.status_code == 200
+        assert detail.headers["cache-control"] == "no-store"
+        assert detail.json() == {
+            "order_number": 1, "status": "RECEIVED", "payment_status": "UNPAID",
+            "total_price": 3460, "version": 1, "payment_instructions": None,
+            "items": [{"menu_name": "Sample", "unit_label": "1개", "unit_price": 1730, "quantity": 2}],
+        }
+        random_id = secrets.token_urlsafe(24)
+        absent = guest.get("/api/orders/" + random_id)
+        assert absent.status_code == 404 and random_id not in absent.text
+        assert absent.headers["cache-control"] == "no-store"
+        call(guest, "POST", "/orders/lookup", 404, json={**query, "order_number": 2})
+        assert guest.patch(path, json={"status": "COMPLETED"}).status_code == 405
+        assert guest.post(path + "/payment").status_code == 404
+        call(guest, "PATCH", "/admin/orders/1/status", 401,
+             headers=ORIGIN, json={"status": "COOKING", "expected_version": 1})
+
+    with sqlite3.connect(db_path) as db:
+        db.execute("INSERT INTO shop_settings (id,bank_name,bank_account,account_holder) VALUES (1,?,?,?)",
+                   ("fixture bank", "fixture account", "fixture holder"))
+    assert client.get(path).json()["payment_instructions"] is None
+    first = admin(client, "GET", "/orders", 200)["items"][0]
+    admin(client, "PATCH", f"/orders/{first['id']}/status", 200,
+          {"status": "COOKING", "expected_version": 1})
+    admin(client, "PATCH", f"/orders/{first['id']}/status", 200,
+          {"status": "COMPLETED", "expected_version": 2})
+    assert client.get(path).json()["payment_instructions"]["bank_name"] == "fixture bank"
+
+    monkeypatch.setenv("RATE_LIMIT_LOOKUP", "1")
+    monkeypatch.setenv("RATE_LIMIT_READ", "1")
+    with TestClient(main.app) as guest:
+        call(guest, "POST", "/orders/lookup", 200, json=query)
+        call(guest, "POST", "/orders/lookup", 429, json=query)
+        assert guest.get(path).status_code == 200
+        assert guest.get(path).status_code == 429
+
+
+def test_recent_sessions_prefers_active_and_caps_results(shop):
+    client, db_path, _ = shop
+    with sqlite3.connect(db_path) as db:
+        for i in range(12):
+            db.execute("INSERT INTO business_sessions (business_date,status,opened_at) VALUES (?,?,?)",
+                       ("2026-12-15", "OPEN" if i == 0 else "CLOSED", "2026-12-15T12:00:00+00:00"))
+    sessions = call(client, "GET", "/business/sessions", 200)["items"]
+    assert len(sessions) == 10
+    assert [row["session_id"] for row in sessions[:3]] == [1, 12, 11]
+    assert all(set(row) == {"session_id", "business_date", "status"} for row in sessions)

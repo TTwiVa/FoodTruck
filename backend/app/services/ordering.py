@@ -23,6 +23,10 @@ def active_session(db):
     )).mappings().one_or_none()
 
 
+def mobile_max_quantity(db):
+    return db.scalar(select(shop_settings.c.mobile_max_quantity)) or 20
+
+
 def business_status(db):
     session = active_session(db)
     return {
@@ -30,6 +34,7 @@ def business_status(db):
         "business_date": session["business_date"] if session else None,
         "status": session["status"] if session else "CLOSED",
         "mobile_enabled": bool(session and session["status"] == "OPEN" and session["mobile_enabled"]),
+        "mobile_max_quantity": mobile_max_quantity(db),
     }
 
 
@@ -158,7 +163,7 @@ def create_order(db, source, key, items):
     if source == "MOBILE":
         if not session["mobile_enabled"]:
             raise conflict("MOBILE_DISABLED")
-        max_quantity = db.scalar(select(shop_settings.c.mobile_max_quantity)) or 20
+        max_quantity = mobile_max_quantity(db)
         if sum(quantity for _, quantity in quantities) > max_quantity:
             raise invalid("모바일 주문의 최대 수량을 초과했습니다.")
 
