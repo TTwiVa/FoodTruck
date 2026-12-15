@@ -57,3 +57,24 @@ Git 2.55.0.windows.5, docker version 28.4.0, docker compose version v2.39.4, doc
 사용자 수정 명세 전문과 git diff를 대조했다. AMD64 t3.micro 및 Ubuntu 26.04 LTS를 운영 대상으로 반영하고 ARM64 호환을 유지한다. SQLite 전용 코드는 app/db에 둔다. 주문 API와 T01~T07 기준은 동일하다. 배포 명세의 기존 리소스 미생성 문장과 상단 진행 상태가 상충하여 이번 작업에서는 사용자 원문을 보존했다. AGENTS.md, README.md, 두 명세서와 이 기록을 별도 커밋한다.
 
 - PASS · git status, git remote -v, git branch --show-current, git diff 및 공백 검사로 변경 범위를 검토했다.
+
+## 2026-12-15 · Phase 2
+
+v1.2 동기화 커밋 e50e0c1 이후 핵심 백엔드를 추가했다. 0001 원문을 보존하고 0002에서 업무 테이블 11개, 외래키·유일성·CHECK·활성 회차 부분 유일 인덱스를 생성한다. SQLite 연결, WAL·PRAGMA, 트랜잭션, 버전 및 재고 조건부 갱신을 app/db에 둔다. 시각은 UTC, 영업일은 KST, 가격은 정수 KRW로 저장한다.
+
+모바일과 현장 주문은 같은 엔진과 회차 번호를 쓴다. 멱등성 키를 채널별로 구분하며 품목 순서를 정규화한다. 주문 생성은 BEGIN IMMEDIATE에서 키를 먼저 조회하고 재고 차감부터 번호·스냅샷·이벤트·키 기록까지 함께 커밋한다. 잠금 대기가 5초를 넘으면 DB_BUSY 503으로 응답한다. 활성 회차에 재고 행이 없는 메뉴는 품절로 표시한다. 모바일 총수량 기본값은 20개다. 설정 UI와 API는 Phase 4 범위다.
+
+T06·T07을 위해 상태 변경·취소 및 영업 종료 제약을 먼저 적용했다. 접수·조리 중에는 종료를 차단하고, 완료·미결제 시 명시적 확인을 요구한다. 결제 기록과 미결제 경고 화면은 Phase 4 범위다. 관리자 비밀번호는 Argon2id, 세션은 APP_SECRET 기반 HMAC을 저장한다. API 계약과 Windows 검증 명령을 docs/API_SPEC.md 및 README.md에 기록했다.
+
+### 검증
+
+- PASS · Windows 실행기로 개발 Compose 설정 확인, 운영 Compose 병합 설정 확인, AMD64 백엔드 빌드 후 pip check 통과. 이미지 빌드의 누락된 캐시 스냅샷 오류는 --no-cache 재빌드로 해결했다.
+- PASS · 기존 Phase 1 DB에서 alembic current 0001 → alembic upgrade head → 0002. pytest로 신규 파일의 head 적용, 기존 0001 데이터 보존, 외래키와 OPEN/CLOSING 부분 유일 인덱스 확인.
+- PASS · Windows 실행기를 통해 실제 파일 SQLite로 python -m pytest -q -p no:cacheprovider tests 실행. 기존 13 + 신규 15 = 28건 통과. 기존 Starlette TestClient의 HTTPX 사용 중단 예정 경고 1건.
+- PASS · T01 0재고·수동 품절·비활성 노출 제한, T02 현장·모바일 번호 및 가격 스냅샷, T03 동시 마지막 재고 한 건 성공, T04 복수 품목 실패의 전량 롤백, T05 동일 키 동시 요청·다른 본문 충돌·마감 후 기존 주문 반환, T06 정방향·버전·중복·취소 재고 1회 복구, T07 회차 유일성·모바일 중단·마감·종료 조건.
+- PASS · 동시 주문 8건 번호 1~8, idempotency INSERT 강제 실패 시 번호·재고·주문·품목·이벤트·키 롤백, SQLite 잠금 5초 대기 후 DB_BUSY 503. 관리자 미인증 401, Origin 검증, 로그인 제한, 운영 Secure, 세션 만료·폐기·비밀번호 변경·키 교체 검사. 운영 앱 import에서 OpenAPI 및 Swagger URL 비활성 확인.
+- PASS · 별도 Windows 호스트 DB와 Compose 프로젝트의 Caddy(루프백 8082)를 통해 CLI 관리자 생성, 개발 seed, 로그인, 주문 2건, 조리 상태 변경. docker compose up -d --wait --no-deps --force-recreate backend로 96eb94366547 → 9eccc82c5924 교체 후 세션·회차·두 주문·재고 유지 및 다음 번호 3 확인. /, /admin, /api/health, /api/ready, /api/docs, /api/openapi.json HTTP 200과 프론트 정적 JS 제공 확인. 테스트 프로젝트 종료.
+- PASS · ARM64 백엔드 이미지 빌드 및 에뮬레이션에서 Argon2id 해시·검증. 실제 AWS 및 ARM64 서버 실행은 미검증.
+- PASS · 최종 이미지 내 앱·마운트 경로에서 테스트·DB·환경 파일 및 임시 CA 부재 확인. 최초 검사에서 이미지에 없는 경로를 find가 실패로 처리하여 존재 경로만 검사하도록 수정했다. git check-ignore, git diff --check, git diff --cached --check, 스테이징 파일 및 비밀 패턴 검사.
+- NOT_RUN · 전체 손님 주문 화면·조회 API·폴링과 M1~M3, 운영자 SSE, 결제·CSV·백업, T08~T12 정식 인수, AWS 배포는 후속 단계다. 관리자 API 보안과 DB 재생성은 이 단계 범위에서 별도로 검증했다.
+- PASS · 현재 개발 Compose에 0002를 적용하고 backend·frontend healthy, /, /admin, /api/health, /api/ready, /api/docs HTTP 200을 확인했다. 검증용 메뉴와 주문은 분리한 DB에 생성했다.

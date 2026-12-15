@@ -15,7 +15,7 @@ def engine_for(path: Path, *, migrate: bool = False):
     def connect():
         # Only an explicit migration may create a missing file.
         mode = "rwc" if migrate else "rw"
-        db = sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True)
+        db = sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True, check_same_thread=False, autocommit=sqlite3.LEGACY_TRANSACTION_CONTROL)
         try:
             db.execute("PRAGMA busy_timeout=5000")
             pragma = "PRAGMA journal_mode=WAL" if migrate else "PRAGMA journal_mode"
@@ -28,7 +28,7 @@ def engine_for(path: Path, *, migrate: bool = False):
             db.close()
             raise
 
-    return create_engine("sqlite://", creator=connect, poolclass=NullPool)
+    return create_engine("sqlite://", creator=connect, poolclass=NullPool, hide_parameters=True)
 
 
 def ready(engine) -> bool:

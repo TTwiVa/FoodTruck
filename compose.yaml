@@ -18,6 +18,7 @@ services:
       PUBLIC_HOST: ${PUBLIC_HOST:?required}
       APP_SECRET: ${APP_SECRET:?required}
       TZ: ${TZ:?required}
+      RATE_LIMIT_LOGIN: ${RATE_LIMIT_LOGIN:-5}
       RATE_LIMIT_ORDER: ${RATE_LIMIT_ORDER:-10}
       RATE_LIMIT_LOOKUP: ${RATE_LIMIT_LOOKUP:-30}
       RATE_LIMIT_READ: ${RATE_LIMIT_READ:-120}

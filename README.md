@@ -8,7 +8,7 @@
 - 주문 소유권은 128비트 이상 난수 public_id URL로만 확인한다. PIN·claim·고객 세션·손님 결제 수단 선택·demo/manual은 제외한다. 준비 완료 후 운영자만 카드 또는 계좌이체 사실을 기록한다.
 - 운영 대상은 EC2 t3.micro의 Ubuntu 26.04 LTS AMD64다. ARM64 호환을 유지하며 Dockerfile과 Compose에서 플랫폼을 고정하지 않는다. 배포 구성은 24시간 EC2, EBS, Elastic IP 및 매일 S3 자동 백업이다.
 
-**Phase 1**에서 로컬 실행 환경과 연결 확인 화면을 제공한다. 주문과 운영 기능은 후속 단계에서 추가한다.
+**Phase 2**에서 관리자 인증과 메뉴·재고·영업 회차·주문 백엔드를 제공한다. 로컬 웹의 손님·운영자 페이지는 연결 상태를 표시한다.
 
 [개발 명세](docs/FOODTRUCK_DEVELOPMENT_PLAN.md) · [배포 명세](docs/FOODTRUCK_AWS_DEPLOYMENT.md) · [작업 규칙](AGENTS.md) · [검토 및 개발 기록](docs/DEV_LOG.md)
 
@@ -103,10 +103,47 @@ foreach ($service in 'backend','frontend') {
 }
 ```
 
-[손님](http://localhost/)과 [운영자](http://localhost/admin) 경로에서 연결 상태를 확인한다. /api/health는 프로세스 생존 여부를, /api/ready는 기존 WAL DB와 Alembic head 일치를 검사한다. 실패 시 ready는 503이다. 최초 마이그레이션 전에는 frontend가 backend 준비를 기다리므로 먼저 마이그레이션한다. CLI는 --help만 제공하고 미구현 명령은 실패로 종료한다.
+[손님](http://localhost/)과 [운영자](http://localhost/admin) 경로에서 연결 상태를 확인한다. /api/health는 프로세스 생존 여부를, /api/ready는 기존 WAL DB와 Alembic head 일치를 검사한다. 실패 시 ready는 503이다. 최초 마이그레이션 전에는 frontend가 backend 준비를 기다리므로 먼저 마이그레이션한다. CLI로 관리자를 생성하거나 비밀번호를 변경할 수 있다. 백업과 DB 무결성 명령은 Phase 5에서 구현한다.
+
+## Phase 2 API 확인
+
+개발 환경에서는 [Swagger UI](http://localhost/api/docs)를 열 수 있다. [API 계약](docs/API_SPEC.md)에 인증, 요청 본문, 상태 코드가 정리되어 있다. 아래 예제는 별도 개발 DB에서 실행한다. 기존 개발 데이터를 사용 중이면 외부의 빈 디렉터리를 만들어 `DB_DIR`을 해당 경로로 설정한다.
+
+```powershell
+Invoke-FoodTruckCompose run --rm --no-deps backend alembic upgrade head
+Invoke-FoodTruckCompose run --rm --no-deps backend python -m app.cli create-admin
+Invoke-FoodTruckCompose run --rm --no-deps backend python -m app.cli seed-development
+Invoke-FoodTruckCompose up -d --wait
+```
+
+관리자 비밀번호는 터미널에서 두 번 입력한다. 개발 seed는 빈 메뉴 테이블에 예시 5개를 한 번만 생성한다. 관리자 한 명을 이미 등록했다면 `reset-admin-password`로 변경할 수 있다.
+
+```powershell
+$api = 'http://localhost/api'
+$origin = @{ Origin = 'http://localhost' }
+$entered = Read-Host '관리자 비밀번호' -AsSecureString
+$credential = [PSCredential]::new('admin', $entered)
+try {
+    Invoke-RestMethod -Method Post "$api/admin/login" -Headers $origin -ContentType application/json -SessionVariable adminSession -Body (@{password=$credential.GetNetworkCredential().Password} | ConvertTo-Json)
+} finally {
+    Remove-Variable entered,credential
+}
+$menus = (Invoke-RestMethod "$api/menus").items
+$initial = @($menus | ForEach-Object { @{menu_id=$_.id; quantity=10} })
+Invoke-RestMethod -Method Post "$api/admin/business/open" -Headers $origin -WebSession $adminSession -ContentType application/json -Body (@{inventory=$initial} | ConvertTo-Json -Depth 4)
+$orderKey = [guid]::NewGuid().ToString()
+$orderBody = @{items=@(@{menu_id=$menus[0].id; quantity=1})} | ConvertTo-Json -Depth 4
+$receipt = Invoke-RestMethod -Method Post "$api/orders" -Headers @{'Idempotency-Key'=$orderKey} -ContentType application/json -Body $orderBody
+$receipt | Select-Object session_id,order_number,status
+$queued = (Invoke-RestMethod "$api/admin/orders" -WebSession $adminSession).items | Where-Object order_number -eq $receipt.order_number
+Invoke-RestMethod -Method Patch "$api/admin/orders/$($queued.id)/status" -Headers $origin -WebSession $adminSession -ContentType application/json -Body (@{status='COOKING'; expected_version=$queued.version} | ConvertTo-Json)
+Invoke-RestMethod -Method Post "$api/admin/logout" -Headers $origin -WebSession $adminSession
+```
+
+응답을 받지 못한 주문을 재시도할 때는 같은 `$orderKey`와 `$orderBody`를 유지한다. 활성 회차 도중 추가·재활성화한 메뉴는 해당 회차에 재고 행이 없으면 품절로 표시되며, 다음 회차를 열 때 초기 재고를 지정할 수 있다.
 
 ## 운영 설정 차이
 
 배포 명세 §6의 운영 .env에 `COMPOSE_FILE=compose.yaml:compose.production.yaml`을 추가한다(Linux). 또는 모든 운영 명령에 `-f compose.yaml -f compose.production.yaml`을 사용한다. 기본 구성은 127.0.0.1:80이며 운영 구성은 80/443을 게시한다. APP_VERSION은 Git short SHA, PUBLIC_HOST는 도메인, PUBLIC_BASE_URL은 해당 HTTPS origin, ACME_EMAIL은 운영자 주소로 지정한다. 전용 네트워크에 다른 서비스를 연결하지 않는다.
 
-APP_SECRET은 32바이트 이상 난수로 생성해 별도 보관한다. Phase 2에서 키 교체 시 관리자 세션만 무효화하고 주문 데이터는 보존하도록 구현·검증할 예정이다. 운영에서는 잘못된 HTTPS 주소·비밀 길이·DB 경로·revision을 거부한다. 마이그레이션은 명시적 명령으로만 실행한다.
+APP_SECRET은 32바이트 이상 난수로 생성해 별도 보관한다. 키를 교체하면 관리자 세션이 무효화되며 주문 데이터는 보존된다. 운영에서는 잘못된 HTTPS 주소·비밀 길이·DB 경로·revision을 거부한다. 마이그레이션은 명시적 명령으로만 실행한다.
