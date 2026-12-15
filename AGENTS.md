@@ -8,8 +8,8 @@
 
 ## 구현과 데이터
 
-- 호환되는 안정 버전과 잠금 파일을 함께 커밋한다. ARM64와 AMD64를 지원한다. SQLite 쓰기 원자성을 유지한다.
-- v1.1만 적용한다. SQLite WAL과 N개 메뉴를 사용한다. PostgreSQL·RDS 전환 금지.
+- 호환되는 안정 버전과 잠금 파일을 함께 커밋한다. 운영 대상은 AMD64(t3.micro, Ubuntu 26.04 LTS)이며 ARM64 호환을 유지한다. Dockerfile과 Compose에서 아키텍처를 고정하지 않는다. SQLite 연결·PRAGMA·쓰기 트랜잭션은 app/db에 둔다.
+- v1.2를 적용한다. SQLite WAL과 N개 메뉴를 사용한다. PostgreSQL·RDS 전환 금지.
 - 손님은 Page Visibility API로 보이는 동안 주문 5초·메뉴 15초마다 조회한다. 복귀 즉시 조회하고 PAID/CANCELLED에서 주문 조회를 끝낸다. 오류 시 5→10→30초로 늘린다.
 - 단일 worker에서 커밋 후 운영자 SSE 변경 신호만 발행한다. 수신 시 300ms 병합 후 REST 재조회, 연결·재연결 시 전체 갱신, 10초 이상 단절 시 복구까지 5초 폴링한다.
 - 주문 소유권은 128비트 이상 난수 public_id URL로만 확인한다. PIN·claim·고객 세션·손님 결제 수단 선택·demo/manual은 제외한다. 준비 완료 후 운영자만 카드 또는 계좌이체 사실을 기록한다.

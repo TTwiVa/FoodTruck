@@ -51,3 +51,9 @@ Git 2.55.0.windows.5, docker version 28.4.0, docker compose version v2.39.4, doc
 - FAIL → PASS(Windows 실행기) · Docker Desktop에서는 create_host_path=false에도 직접 create/run 시 없는 테스트 디렉터리가 생성됐다. scripts/local-compose.ps1로 먼저 경로를 검사해 missing3 생성 없이 거부하고 정상 probe2 마이그레이션·기동과 개발 기동·pytest 통과. 로컬 기본 스크립트 실행 제한은 프로세스 단위 RemoteSigned 사용. Windows에서 직접 Compose 호출 시 여전히 사전 검사 우회 가능.
 - PASS · 이미지 검사 중 셸 인용 오류 수정 후 네 이미지의 /srv·데이터 경로 파일 목록, Node 및 임시 CA 부재를 확인했다. git check-ignore와 git diff --check, git diff --cached --check, 스테이징 경로 및 비밀 패턴 확인.
 - NOT_RUN · T01~T12, M1~M5, 실제 주문·SSE·결제·백업, 브라우저 수동 흐름, 실기 ARM64 및 AWS 배포·실제 인증서 발급. 다음은 Phase 2 T01~T07이다.
+
+## 2026-12-15 · v1.2 명세 동기화
+
+사용자 수정 명세 전문과 git diff를 대조했다. AMD64 t3.micro 및 Ubuntu 26.04 LTS를 운영 대상으로 반영하고 ARM64 호환을 유지한다. SQLite 전용 코드는 app/db에 둔다. 주문 API와 T01~T07 기준은 동일하다. 배포 명세의 기존 리소스 미생성 문장과 상단 진행 상태가 상충하여 이번 작업에서는 사용자 원문을 보존했다. AGENTS.md, README.md, 두 명세서와 이 기록을 별도 커밋한다.
+
+- PASS · git status, git remote -v, git branch --show-current, git diff 및 공백 검사로 변경 범위를 검토했다.

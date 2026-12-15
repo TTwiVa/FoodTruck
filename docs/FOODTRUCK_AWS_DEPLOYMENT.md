@@ -1,8 +1,9 @@
-# 푸드트럭 주문·결제 관리 웹서비스 — AWS 배포·운영 명세 v1.1 (슬림)
+# 푸드트럭 주문·결제 관리 웹서비스 — AWS 배포·운영 명세 v1.2
 
-- 작성일: 2026-12-15 (v1.0 대비 개정)
+- 작성일: 2026-12-15 (v1.2: 실제 생성한 인스턴스 사양 반영)
 - 대상: Codex (배포 준비/검증), 실제 AWS 운영자(본인)
-- 개발 명세: `FOODTRUCK_DEVELOPMENT_PLAN.md` (v1.1)
+- 개발 명세: `FOODTRUCK_DEVELOPMENT_PLAN.md` (v1.2)
+- **현재 상태**: EC2 인스턴스 `FoodTruck`(t3.micro, Ubuntu 26.04 LTS x86_64) 생성 완료, 보안그룹 TCP 80/443 0.0.0.0/0 허용 완료. 나머지 항목은 미완료.
 - 목표: EC2 1대 + EBS로 Docker Compose 서비스를 **24시간 켜 두고**, 운영자가 매일 서버를 만질 필요 없이 주문·재고·결제 기록을 보존하며 백업은 자동으로 외부(S3)에 남긴다.
 - 이 문서는 배포 계약 및 실행 절차다. 실제 리소스는 아직 생성하지 않았으며 예시 명령은 구현된 저장소/계정에서 검증해야 한다.
 
@@ -13,9 +14,11 @@
 | 가동 방식 | 영업 시간만 Start, 마감 후 Stop | **24시간 가동** (월 차이 약 $8, 매일 작업·장애 지점 제거) |
 | 주소 | 자동 할당 IP + 무료 DDNS + 갱신 스크립트/timer | **Elastic IP + 도메인 A 레코드 1회 설정**. DDNS 스크립트 제거 |
 | 백업 외부 보관 | 수동 scp로 운영자 PC 복사 | **매일 자동으로 S3 업로드**(쓰기 전용 IAM 역할, 수명 주기 삭제) + 월 1회 PC 다운로드 |
-| 이미지 빌드 | 서버(1GiB)에서 빌드 | 로컬 PC ARM64 빌드 → 서버로 전송 권장, 서버 빌드는 swap 2GiB와 함께 대안 |
+| 이미지 빌드 | 서버(1GiB)에서 빌드 | 로컬 PC에서 빌드 → 서버로 전송 권장, 서버 빌드는 swap 2GiB와 함께 대안 |
 | 결제 모드 | `PAYMENT_MODE=demo/manual` | 제거 (운영자 기록 방식) |
 | 손님 SSE | 메뉴/주문 SSE | 손님은 주기 조회, SSE는 운영자 화면만 |
+
+**v1.2 변경**: 실제 생성 인스턴스에 맞춰 `t4g.micro / Ubuntu 24.04 ARM64` → **`t3.micro / Ubuntu 26.04 LTS x86_64(amd64)`**. 운영 이미지는 amd64로 빌드한다(대부분의 개발 PC와 같은 구조라 크로스 빌드 불필요). 코드는 ARM64 호환을 유지해 나중에 t4g로 옮길 수 있게 한다. 비용표와 진행 체크리스트(4.0)를 갱신했다.
 
 ## 1. Codex 작업 원칙
 
@@ -29,8 +32,8 @@
 | 항목 | 선정안 |
 |---|---|
 | 리전 | 서울 `ap-northeast-2` |
-| EC2 | `t4g.micro`(ARM64, 2 vCPU, RAM 1GiB), **CPU 크레딧 Standard 모드** |
-| OS | Ubuntu Server 24.04 LTS ARM64 공식 AMI |
+| EC2 | `t3.micro`(x86_64, 2 vCPU, RAM 1GiB), 이름 `FoodTruck`, **CPU 크레딧 Standard 모드** |
+| OS | Ubuntu Server 26.04 LTS (x86_64) 공식 AMI — Docker 공식 지원 버전 |
 | 디스크 | EBS gp3 루트 16GiB, 암호화, Delete on termination **비활성** |
 | 공인 주소 | **Elastic IP 1개**(인스턴스에 연결) |
 | 도메인 | 개인 도메인(등록업체 기본 DNS 사용) 권장. 무료 대안: DuckDNS 호스트명(EIP라 한 번만 설정) |
@@ -58,15 +61,17 @@ flowchart TD
 
 | 항목 | 산식 | 월 예상(USD) |
 |---|---|---|
-| EC2 t4g.micro | 약 $0.010/시간 × 730시간 | 약 7.5 |
+| EC2 t3.micro | 약 $0.013/시간 × 730시간 | 약 9.5 |
 | 공인 IPv4(EIP) | $0.005/시간 × 730시간 | 약 3.65 |
 | EBS gp3 16GiB | 서울 GB-월 단가 × 16 | 약 1.5 내외 |
 | S3 백업 | 수 MB × 60일 보관 | 0.1 미만 |
 | 도메인 | 연 1~2만 원(등록업체·TLD별) | 약 1 내외 |
-| **합계** | 세금·환율 별도 | **약 $13~14** |
+| **합계** | 세금·환율 별도 | **약 $15~16** |
 
+- 비용을 더 줄이려면 같은 x86인 `t3a.micro`(AMD, 약 $0.0117/시간)로 **Stop → 인스턴스 유형 변경**만으로 전환할 수 있다. `t4g.micro`(ARM, 약 $0.010/시간)는 CPU 구조가 달라 **새 인스턴스를 만들어야** 한다(데이터는 백업으로 이전).
+- 아직 앱 개발 전이면 서버 기본 설정(5장)까지만 하고 인스턴스를 **Stop**해 둔다(Stop 중에는 EBS 비용만 발생, 자동 할당 IP는 반납). Elastic IP는 Stop 중에도 과금되므로 **배포 직전에 할당**한다.
 - 자동 할당 IP와 Elastic IP는 인스턴스가 실행 중이면 같은 요금이다. 24시간 가동에서는 EIP가 추가 비용 없이 IP 변경 문제를 없앤다. 단, **인스턴스를 Stop해도 EIP는 계속 과금**되고, EIP를 연결하지 않고 남겨 두면 그대로 과금된다. 서비스를 접을 때는 EIP를 Release한다.
-- Standard 크레딧 모드는 초과 과금이 없고, 크레딧 소진 시 성능이 기본 수준으로 제한된다. 이 규모에서는 충분하다.
+- t3 계열은 기본값이 Unlimited 모드라 직접 Standard로 바꿔야 한다. Standard 크레딧 모드는 초과 과금이 없고, 크레딧 소진 시 성능이 기본 수준으로 제한된다. 이 규모에서는 충분하다.
 - AWS Budgets에서 월 예산 알림(예: $20)을 설정한다. 알림은 리소스를 자동으로 멈추지 않는다. 계정의 무료 혜택 적용 여부는 Billing 콘솔에서 확인한다.
 
 ## 3. 배포 전 개발 산출물 확인
@@ -88,7 +93,7 @@ README.md
 ```
 
 - `docker compose config --quiet`, 전체 pytest, 프론트 빌드 통과.
-- 베이스 이미지 ARM64 지원 확인, `linux/amd64` 강제 금지. Python 의존성 ARM64 wheel 확인.
+- 운영 대상은 amd64. 베이스 이미지는 amd64/arm64 멀티 아키텍처 공식 이미지를 쓰고 Dockerfile·Compose에 플랫폼을 강제하지 않는다(나중에 ARM 인스턴스로 이전 가능하게).
 - frontend는 multi-stage(Node 빌드 → Caddy 런타임). backend는 비root UID 10001, Uvicorn worker 1개.
 - CLI: `create-admin`, `reset-admin-password`, `backup --output`, `check-db --path`, 마이그레이션은 `alembic upgrade head`.
 - readiness는 DB 연결과 마이그레이션 revision 확인. 운영 DB 자동 초기화/seed 금지.
@@ -96,12 +101,29 @@ README.md
 
 ## 4. AWS 리소스 생성 (사용자 승인 후, 콘솔 기준)
 
+### 4.0 진행 체크리스트
+
+| 상태 | 작업 | 위치 |
+|---|---|---|
+| ✅ 완료 | EC2 `FoodTruck` 생성(t3.micro, Ubuntu 26.04 x86_64) | 4.1 |
+| ✅ 완료 | 보안그룹 TCP 80, 443 ← 0.0.0.0/0 | 4.1-4 |
+| ⬜ 지금 | 보안그룹 TCP 22 ← **내 IP /32** 추가 | 4.1-4 |
+| ⬜ 지금 | 종료 방지 활성화, CPU 크레딧 Standard, IMDSv2 필수 | 4.1-6 |
+| ⬜ 지금 | EBS 확인(gp3, 16GiB, 암호화), 종료 시 삭제 해제 | 4.1-5 |
+| ⬜ 지금 | AWS Budgets 월 예산 알림 | 2.1 |
+| ⬜ 지금 | 서버 기본 설정(Docker, 디렉터리, swap, 업데이트) | 5장 |
+| ⬜ 개발 중 | 인스턴스 Stop 해 두기(선택, 비용 절감) | 2.1 |
+| ⬜ 배포 직전 | S3 버킷 + IAM 역할 → 인스턴스 연결 | 4.3 |
+| ⬜ 배포 직전 | Elastic IP 할당·연결, 도메인 A 레코드 | 4.2, 4.4 |
+| ⬜ 배포 직전 | AWS CLI 설치, 저장소·`.env`·이미지·마이그레이션·관리자·기동 | 5~8장 |
+| ⬜ 배포 직전 | 백업 timer 등록·1회 테스트, 인수 게이트 | 10.1, 13장 |
+
 ### 4.1 EC2
 
-1. 서울 리전 → EC2 → Launch instance. 이름 `foodtruck-order`, Ubuntu Server 24.04 LTS **64-bit (Arm)**, `t4g.micro`.
-2. 키 페어: 신규 생성 또는 기존 사용. 개인키는 운영자 PC에만 보관하고 저장소/로그/Codex에 올리지 않는다.
+1. (완료) 서울 리전 → EC2 → Launch instance. 이름 `FoodTruck`, Ubuntu Server 26.04 LTS **64-bit (x86)**, `t3.micro`. 세부 정보 탭에서 유형·아키텍처(`x86_64`)·AMI를 다시 확인한다.
+2. 키 페어: 개인키는 운영자 PC에만 보관하고 저장소/로그/Codex에 올리지 않는다.
 3. 네트워크: 기본 VPC 퍼블릭 서브넷, Auto-assign public IP는 켜도 무관(EIP 연결 시 대체됨). NAT Gateway 만들지 않음.
-4. Security Group 인바운드:
+4. Security Group 인바운드 (80/443 완료, **22 추가 필요**):
 
 | 포트 | 소스 | 용도 |
 |---|---|---|
@@ -110,9 +132,20 @@ README.md
 | TCP 443 | 0.0.0.0/0 | 웹서비스 |
 
    8000/DB는 열지 않는다. SSH 비밀번호 인증 사용 안 함. 아웃바운드는 기본값.
-5. 스토리지: gp3 16GiB, 암호화, Delete on termination 해제.
-6. Advanced details: **Credit specification = Standard**, **Metadata version = V2 only**, **Termination protection = Enable**, IAM instance profile은 4.3에서 만든 역할 지정(나중에 연결해도 됨).
-7. 시작 후 상태 검사 2/2 통과 확인. 인스턴스 ID, 볼륨 ID를 운영 기록에 남긴다.
+5. 스토리지(스토리지 탭에서 확인): gp3 16GiB, 암호화. "종료 시 삭제"가 **예**이면 CloudShell에서 해제한다(장치명은 스토리지 탭의 루트 장치 이름, 보통 `/dev/sda1`):
+
+   ```bash
+   aws ec2 modify-instance-attribute --region ap-northeast-2 --instance-id <INSTANCE_ID> \
+     --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"DeleteOnTermination":false}}]'
+   ```
+
+   용량이 16GiB보다 작으면 볼륨 → 수정으로 늘리고, 서버에서 `df -h /`로 반영 여부를 확인한다(Ubuntu는 보통 재부팅 시 자동 확장, 안 되면 `growpart`/`resize2fs`).
+6. 인스턴스 선택 → 작업 → 인스턴스 설정:
+   - **종료 방지 변경 → 활성화**
+   - **크레딧 사양 변경 → Standard** (t3 기본값은 Unlimited)
+   - **인스턴스 메타데이터 옵션 수정 → IMDSv2 필수(Required)**
+   - IAM 역할은 4.3에서 만든 뒤 연결한다.
+7. 상태 검사 2/2 통과 확인. 인스턴스 ID, 볼륨 ID를 운영 기록에 남긴다.
 
 ### 4.2 Elastic IP
 
@@ -156,7 +189,7 @@ chmod 400 ~/keys/foodtruck.pem
 ssh -i ~/keys/foodtruck.pem ubuntu@<ELASTIC_IP>
 ```
 
-서버에서 Docker 공식 저장소 설치:
+서버에서 Docker 공식 저장소 설치(Ubuntu 26.04 LTS는 Docker 공식 지원 대상이며, 아래 명령은 OS 코드명을 자동으로 읽는다). 기존에 `docker.io` 등 배포판 패키지를 설치했다면 Docker 공식 문서의 충돌 패키지 제거 절차를 먼저 따른다:
 
 ```bash
 sudo apt-get update
@@ -170,7 +203,8 @@ sudo apt-get update
 sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 sudo systemctl enable --now docker
 sudo docker version && sudo docker compose version
-uname -m   # aarch64
+uname -m   # x86_64
+sudo apt-get upgrade -y   # 최초 보안 업데이트, 필요 시 재부팅
 df -h / && free -h
 ```
 
@@ -251,15 +285,15 @@ LOCAL_RETENTION_DAYS=14
 
 ### 6.2 이미지 준비
 
-t4g.micro(1GiB)에서 React 빌드는 메모리 부족이 날 수 있다.
+t3.micro(1GiB)에서 React 빌드는 메모리 부족이 날 수 있다.
 
-**권장 A — 운영자 PC에서 ARM64 빌드 후 전송** (Docker Desktop/buildx 필요, 레지스트리 불필요):
+**권장 A — 운영자 PC에서 amd64 빌드 후 전송** (Docker Desktop 필요, 레지스트리 불필요). Windows/Intel PC는 서버와 구조가 같아 그대로 빌드된다. Apple Silicon Mac은 `--platform linux/amd64`가 필요하다(에뮬레이션이라 느릴 수 있음).
 
 ```bash
 # 운영자 PC, 저장소 루트
 TAG=$(git rev-parse --short HEAD)
-docker buildx build --platform linux/arm64 -t foodtruck-backend:$TAG --load ./backend
-docker buildx build --platform linux/arm64 -t foodtruck-frontend:$TAG --load ./frontend
+docker buildx build --platform linux/amd64 -t foodtruck-backend:$TAG --load ./backend
+docker buildx build --platform linux/amd64 -t foodtruck-frontend:$TAG --load ./frontend
 docker save foodtruck-backend:$TAG foodtruck-frontend:$TAG | gzip | \
   ssh -i ~/keys/foodtruck.pem ubuntu@<ELASTIC_IP> 'gunzip | sudo docker load'
 ```
@@ -522,7 +556,7 @@ cat /var/lib/foodtruck/backups/LAST_SUCCESS
 | DB locked/503 | 장기 트랜잭션, worker 1개 여부, busy_timeout; **DB 파일 삭제 금지** |
 | 주문 번호 초기화/데이터 없음 | bind mount source 확인(`docker inspect`), 새 DB 생성 여부, `/var/lib/foodtruck/db` 내용, 백업 확인 |
 | 디스크 부족 | `df -h`, `docker system df`; 오래된 이미지(현재·직전 버전 제외)와 빌드 캐시만 정리. DB/백업/TLS 삭제 금지 |
-| 메모리 부족 | `free -h`, `docker stats --no-stream`, `journalctl -k`(OOM); 빌드를 6.2-A로 전환, 그래도 부족하면 t4g.small 검토 |
+| 메모리 부족 | `free -h`, `docker stats --no-stream`, `journalctl -k`(OOM); 빌드를 6.2-A로 전환, 그래도 부족하면 t3.small(또는 t3a.small) 검토 |
 | 백업 실패 | `journalctl -u foodtruck-backup`, `aws sts get-caller-identity`(IAM 역할), 버킷 이름/리전, 디스크 |
 | 관리자 비밀번호 분실 | `docker compose run --rm --no-deps backend python -m app.cli reset-admin-password` |
 
@@ -544,7 +578,7 @@ readiness 실패 상태에서는 영업을 시작하지 않는다. `restart: unl
 ## 13. 배포 인수 게이트
 
 - [ ] 서울 리전 요금 재확인 및 리소스 생성 승인. EC2/EBS/EIP/S3/IAM 외 유료 리소스 없음. 예산 알림 설정.
-- [ ] ARM64 이미지 준비(6.2 A 또는 B), backend 1 worker, 로그 회전 설정.
+- [ ] amd64 이미지 준비(6.2 A 또는 B), backend 1 worker, 로그 회전 설정. CPU 크레딧 Standard, 종료 방지, 종료 시 삭제 해제 확인.
 - [ ] 도메인 → EIP, HTTPS 유효, HTTP 리다이렉트, 8000 외부 차단, 운영자 로그인·Origin 검사 동작.
 - [ ] 실제 휴대폰 LTE/5G로 QR 접속 → 주문 → 내 주문 화면 갱신 → 운영자 결제 기록 → 결제 완료 표시.
 - [ ] 운영자 화면 SSE 실시간 반영, 백엔드 재시작 후 자동 재연결.
@@ -557,11 +591,12 @@ readiness 실패 상태에서는 영업을 시작하지 않는다. `restart: unl
 
 ## 14. Codex 배포 시작 프롬프트
 
-> `docs/FOODTRUCK_DEVELOPMENT_PLAN.md`(v1.1)와 `docs/FOODTRUCK_AWS_DEPLOYMENT.md`(v1.1)를 읽어라. 개발 종료 게이트를 확인하고 배포 산출물(ARM64 호환 Dockerfiles, 버전 태그를 쓰는 compose.yaml, Caddyfile, .env.example, deploy/backup/restore 스크립트, 백업 systemd unit/timer)을 구현 또는 점검하라. 구성은 24시간 가동 EC2 1대 + EBS 루트 볼륨 + Elastic IP + 쓰기 전용 IAM 역할로 업로드하는 S3 백업 버킷이다. DDNS 갱신 스크립트는 만들지 마라. Route 53/RDS/ALB/NAT 등 다른 유료 리소스는 만들지 마라. AWS 콘솔에서 사용자가 할 설정과 입력값을 단계별로 안내하고, 실제 클라우드 변경은 사용자 승인 이후에만 실행하라. 기존 운영 DB 삭제 금지. 마지막에 배포 명령, 검증 결과, 비용 항목, 남은 설정을 보고하라.
+> `docs/FOODTRUCK_DEVELOPMENT_PLAN.md`(v1.2)와 `docs/FOODTRUCK_AWS_DEPLOYMENT.md`(v1.2)를 읽어라. 운영 서버는 이미 생성된 EC2 `FoodTruck`(t3.micro, Ubuntu 26.04 LTS, x86_64)이다. 4.0 진행 체크리스트에서 남은 항목을 확인하라. 개발 종료 게이트를 확인하고 배포 산출물(amd64 운영·ARM64 호환 Dockerfiles, 버전 태그를 쓰는 compose.yaml, Caddyfile, .env.example, deploy/backup/restore 스크립트, 백업 systemd unit/timer)을 구현 또는 점검하라. 구성은 24시간 가동 EC2 1대 + EBS 루트 볼륨 + Elastic IP + 쓰기 전용 IAM 역할로 업로드하는 S3 백업 버킷이다. DDNS 갱신 스크립트는 만들지 마라. Route 53/RDS/ALB/NAT 등 다른 유료 리소스는 만들지 마라. AWS 콘솔에서 사용자가 할 설정과 입력값을 단계별로 안내하고, 실제 클라우드 변경은 사용자 승인 이후에만 실행하라. 기존 운영 DB 삭제 금지. 마지막에 배포 명령, 검증 결과, 비용 항목, 남은 설정을 보고하라.
 
 ## 15. 공식 참고 자료
 
 - EC2 Elastic IP: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/elastic-ip-addresses-eip.html
+- EC2 인스턴스 유형 변경(같은 아키텍처만 가능): https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-instance-resize.html
 - EC2 burstable 크레딧(Standard 모드): https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/burstable-performance-instances-standard-mode.html
 - EBS 삭제 정책: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configure-root-volume-delete-on-termination.html
 - EC2 IAM 역할: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/iam-roles-for-amazon-ec2.html

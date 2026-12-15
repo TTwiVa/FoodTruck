@@ -1,6 +1,6 @@
-# 푸드트럭 주문·결제 관리 웹서비스 — 개발 명세 v1.1 (슬림)
+# 푸드트럭 주문·결제 관리 웹서비스 — 개발 명세 v1.2
 
-- 작성일: 2026-12-15 (v1.0 대비 개정)
+- 작성일: 2026-12-15 (v1.2: 운영 서버 t3.micro / Ubuntu 26.04 x86_64 반영)
 - 대상: Codex (구현 에이전트)
 - 배포 명세: `FOODTRUCK_AWS_DEPLOYMENT.md`
 - 목표: 개인이 운영하는 푸드트럭 한 대의 현장/모바일 주문, 재고, 조리 상태, 결제 기록, 영업 이력을 **혼자 만들고 혼자 운영할 수 있는 수준**의 단순한 웹서비스로 관리한다.
@@ -17,6 +17,8 @@
 | 메뉴 | 5종 고정 | **N개 메뉴** + 활성/비활성 (개발 예시 데이터만 5종) |
 | 테스트 | T01~T18 + Playwright 전면 + 부하 테스트 | 핵심 자동 테스트 12개 + 수동 체크리스트 |
 | 장난/노쇼 주문 | 위험 인정만 | **조리 시작 = 운영자 수락**, 주문당 수량 상한, 모바일 주문 중단 스위치 |
+| DB | SQLite | SQLite 유지(1인 트럭 규모에서 PostgreSQL 대비 운영이 단순, 검토 후 확정). SQLite 전용 코드는 DB 모듈 한 곳에 모아 추후 교체 가능하게 |
+| 운영 서버 (v1.2) | t4g.micro ARM64 | **t3.micro, Ubuntu 26.04 LTS, x86_64(amd64)**. ARM64 호환은 유지 |
 
 ## 1. Codex 작업 지침
 
@@ -24,7 +26,7 @@
 2. Phase 순서대로 구현한다. 각 Phase의 종료 조건을 통과한 후 다음 단계로 진행한다. 실패한 검증은 실패로 기록한다.
 3. 개발 문서와 배포 문서의 API, 환경변수, 경로, Docker 서비스 이름을 일치시킨다. 변경이 필요하면 근거를 `docs/DEV_LOG.md`에 남긴다.
 4. 실제 AWS 리소스 생성, 결제 연동, 운영 DB 초기화, 비밀정보 업로드는 사용자 승인 없이 하지 않는다.
-5. **본 문서에 없는 기능을 추가하지 않는다.** 판단이 필요하면 더 단순한 쪽을 선택하고 DEV_LOG에 기록한다. 의존성은 안정 버전으로 잠금 파일을 커밋한다. ARM64와 AMD64에서 동작해야 한다.
+5. **본 문서에 없는 기능을 추가하지 않는다.** 판단이 필요하면 더 단순한 쪽을 선택하고 DEV_LOG에 기록한다. 의존성은 안정 버전으로 잠금 파일을 커밋한다. 운영 대상은 AMD64(x86_64)이며, ARM64에서도 동작하도록 플랫폼을 강제하지 않는다.
 6. 각 Phase 종료 시 변경 파일, 실행 명령, 테스트 결과(통과/실패/미실행), 남은 작업을 보고한다.
 
 ## 2. 범위 및 운영 가정
@@ -59,7 +61,8 @@ flowchart TD
 - Frontend: React, TypeScript, Vite, React Router, CSS(또는 Tailwind 중 하나). 정적 빌드 결과를 Caddy가 제공한다.
 - Backend: Python 3.12, FastAPI, Uvicorn, SQLAlchemy 2, Alembic, Pydantic. **Uvicorn worker 1개 고정**(운영자 SSE 허브 공유 조건).
 - Docker Compose: `frontend`, `backend` 두 개의 장기 실행 서비스. 마이그레이션/백업은 backend 이미지의 일회성 명령. 백엔드 8000은 내부 네트워크에서만 접근.
-- 데이터: SQLite WAL, 외래키 제약, 명시적 쓰기 트랜잭션. DB가 유일한 진실 원천이며 SSE 허브는 데이터를 저장하지 않는다.
+- 데이터: SQLite WAL, 외래키 제약, 명시적 쓰기 트랜잭션. DB가 유일한 진실 원천이며 SSE 허브는 데이터를 저장하지 않는다. `BEGIN IMMEDIATE`·PRAGMA 등 SQLite 전용 코드는 `app/db` 모듈 한 곳에만 둔다.
+- 운영 서버: AWS EC2 t3.micro(RAM 1GiB), Ubuntu 26.04 LTS, x86_64. 런타임 메모리(backend + Caddy)는 합계 400MiB 이하를 목표로 한다.
 - 테스트: pytest(실제 임시 파일 SQLite), Playwright는 핵심 흐름 1~2개만(선택).
 - 운영 경로: `/opt/foodtruck`(코드), `/var/lib/foodtruck/db`(DB), `/var/lib/foodtruck/backups`(백업), `/var/lib/foodtruck/caddy`(TLS).
 
@@ -273,7 +276,7 @@ CLI 계약 (`python -m app.cli`):
 | 2 | 관리자 인증, 메뉴 CRUD, 영업/재고, 주문 생성·번호·idempotency | T01~T07 통과 |
 | 3 | 손님 화면(메뉴/주문/내 주문/번호 조회, 주기 조회), 운영자 대기열·상태 전이·취소·현장 주문 | T08~T09 통과, 수동 체크 M1~M3 |
 | 4 | 운영자 SSE, 결제 기록, 마감·종료, 이력/CSV, 설정 | T10 통과, 수동 체크 M4 |
-| 5 | backup/check-db CLI, restore 절차, 보안 점검, 배포 문서와 일치, ARM64 빌드 | T11~T12 통과, ARM64 빌드 확인(또는 미검증 명시) |
+| 5 | backup/check-db CLI, restore 절차, 보안 점검, 배포 문서와 일치, amd64 빌드 | T11~T12 통과, amd64 빌드 확인, ARM64 빌드는 가능하면 확인(또는 미검증 명시) |
 | 6 | 배포 문서에 따른 AWS 배포 지원 | 사용자 승인 후에만 리소스 생성, 외부 접속·재시작 검증 |
 
 ## 13. 테스트 및 인수 기준
@@ -309,7 +312,7 @@ CLI 계약 (`python -m app.cli`):
 
 ## 14. Codex 시작 프롬프트
 
-> 현재 저장소의 AGENTS.md와 `docs/FOODTRUCK_DEVELOPMENT_PLAN.md`(v1.1), `docs/FOODTRUCK_AWS_DEPLOYMENT.md`(v1.1)를 모두 읽어라. 개발 명세를 기준으로 Phase 0부터 구현하라. 기존 변경을 보존하고, 문서에 없는 기능은 추가하지 마라. 핵심은 현장/모바일 통합 주문, SQLite 원자적 재고·번호 처리, idempotency, 운영자 SSE + 손님 화면 주기 조회, 운영자 결제 기록, 영업 이력/CSV, 백업 CLI, Docker Compose다. 손님 소유권은 public_id URL로만 처리하고 PIN/claim/손님 결제 수단 선택은 구현하지 마라. 실제 결제와 AWS 리소스 생성은 하지 마라. 각 Phase마다 테스트, DEV_LOG 기록, 종료 게이트를 확인하고 실패/미실행 항목을 숨기지 마라.
+> 현재 저장소의 AGENTS.md와 `docs/FOODTRUCK_DEVELOPMENT_PLAN.md`(v1.2), `docs/FOODTRUCK_AWS_DEPLOYMENT.md`(v1.2)를 모두 읽어라. 운영 서버는 t3.micro(RAM 1GiB), Ubuntu 26.04 LTS, x86_64이다. 개발 명세를 기준으로 Phase 0부터 구현하라. 기존 변경을 보존하고, 문서에 없는 기능은 추가하지 마라. 핵심은 현장/모바일 통합 주문, SQLite 원자적 재고·번호 처리, idempotency, 운영자 SSE + 손님 화면 주기 조회, 운영자 결제 기록, 영업 이력/CSV, 백업 CLI, Docker Compose다. 손님 소유권은 public_id URL로만 처리하고 PIN/claim/손님 결제 수단 선택은 구현하지 마라. 실제 결제와 AWS 리소스 생성은 하지 마라. 각 Phase마다 테스트, DEV_LOG 기록, 종료 게이트를 확인하고 실패/미실행 항목을 숨기지 마라.
 
 ## 15. 공식 기술 참고
 
