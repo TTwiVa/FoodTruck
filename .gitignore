@@ -17,6 +17,11 @@
 *.rar
 data
 db
+!/backend/app/db/
+/backend/app/db/*
+!/backend/app/db/*.py
+*.db*
+*.sqlite*
 backup*
 caddy
 tls

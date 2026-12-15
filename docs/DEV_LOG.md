@@ -25,3 +25,9 @@ Git 2.55.0.windows.5, docker version 28.4.0, docker compose version v2.39.4, doc
 - FAIL → PASS · git check-ignore --no-index 검사에서 backup*이 scripts/backup.sh도 제외하여 해당 경로만 예외로 지정했다. 민감 경로 17개와 정상 경로 5개를 재검증했다.
 - 커밋 전 검사 범위는 git diff --check, git diff --cached --check, 스테이징 목록·내용 및 비밀 패턴 검사다. 실패 시 커밋과 Push를 중단한다.
 - NOT_RUN · 앱 빌드·pytest·Vitest·Playwright·실제 DB 영속성·ARM64는 후속 단계 대상이다. AWS 작업, 운영 DB 접근, 실제 결제 연동은 수행하지 않았다.
+
+## 2026-12-15 · Phase 0-R1
+
+사용자 수정 명세 2개 전문에서 v1.1 확인. 위 Phase 0은 당시 기록이며 현행 기준은 v1.1이다. AGENTS.md와 README.md를 N개 메뉴, 손님 표시 중 조회, 운영자 SSE 신호와 장애 시 대체 조회, public_id URL, 운영자 결제 기록, 상시 EC2·EBS·EIP 및 자동 S3 백업으로 전환했다. 단계는 0~6, T01~T12와 M1~M5로 재배치했다.
+
+.gitignore 및 backend/.dockerignore에서 새 app/db 경로의 Python 모듈을 허용했다. PASS · git check-ignore, git diff --check, git diff --cached --check, 변경 파일·비밀 패턴 검토. NOT_RUN · 기능 테스트 및 배포는 후속 단계다.

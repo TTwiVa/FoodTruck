@@ -1,6 +1,12 @@
 # FoodTruck
 
-푸드트럭 한 대의 현장·모바일 주문을 하나의 대기열로 관리한다. 조리 완료 후 손님이 이체 또는 카드를 선택하고 운영자가 확인한다. 기본 모드는 demo이며 실제 결제 API는 사용하지 않는다.
+푸드트럭 한 대의 현장·모바일 주문을 하나의 대기열로 관리한다.
+
+- v1.1만 적용한다. SQLite WAL과 N개 메뉴를 사용한다. PostgreSQL·RDS 전환 금지.
+- 손님은 Page Visibility API로 보이는 동안 주문 5초·메뉴 15초마다 조회한다. 복귀 즉시 조회하고 PAID/CANCELLED에서 주문 조회를 끝낸다. 오류 시 5→10→30초로 늘린다.
+- 단일 worker에서 커밋 후 운영자 SSE 변경 신호만 발행한다. 수신 시 300ms 병합 후 REST 재조회, 연결·재연결 시 전체 갱신, 10초 이상 단절 시 복구까지 5초 폴링한다.
+- 주문 소유권은 128비트 이상 난수 public_id URL로만 확인한다. PIN·claim·고객 세션·손님 결제 수단 선택·demo/manual은 제외한다. 준비 완료 후 운영자만 카드 또는 계좌이체 사실을 기록한다.
+- 승인 후 배포 계획은 24시간 EC2, EBS, Elastic IP, 매일 S3 자동 백업이다.
 
 **Phase 0**에서 구조와 검증 기준을 확정했다. 실행 가능한 앱과 Compose 설정은 Phase 1에서 추가한다.
 
@@ -20,15 +26,15 @@ FoodTruck/
   backend/
     .dockerignore  Dockerfile  requirements.txt  alembic.ini
     migrations/  tests/
-    app/{api,models,schemas,services,core,database}/
+    app/{api,models,schemas,services,core,db}/
     app/main.py  app/cli.py
   scripts/{deploy.sh,backup.sh,restore.sh}
-  tests/e2e/
-  docs/{FOODTRUCK_DEVELOPMENT_PLAN.md,FOODTRUCK_AWS_DEPLOYMENT.md,DEV_LOG.md,API_SPEC.md}
+
+  docs/{FOODTRUCK_DEVELOPMENT_PLAN.md,FOODTRUCK_AWS_DEPLOYMENT.md,DEV_LOG.md}
 ```
 
-- frontend는 React, TypeScript, React Router와 Vite로 빌드한다. Caddy가 정적 파일 및 동일 출처 /api REST·SSE 요청을 처리한다. PUBLIC_BASE_URL은 QR용이다.
-- backend는 Python 3.12, FastAPI, Uvicorn 1 worker, SQLAlchemy 2, Alembic, Pydantic을 쓴다. 8000은 내부 전용이다. API 기준은 개발 명세 §8이며 구현 시 OpenAPI·프론트 타입·API_SPEC.md를 함께 검증한다.
+- frontend는 React, TypeScript, React Router와 Vite로 빌드한다. Caddy가 정적 파일 및 동일 출처 /api REST·SSE 요청을 처리한다. PUBLIC_BASE_URL은 QR 생성과 Origin 검증용이다.
+- backend는 Python 3.12, FastAPI, Uvicorn 1 worker, SQLAlchemy 2, Alembic, Pydantic을 쓴다. 8000은 내부 전용이다. API 기준은 개발 명세 §8이며 구현 시 OpenAPI·프론트 타입을 함께 검증한다.
 - Phase 1에서 양쪽 아키텍처의 호환성을 확인하고 Python 버전 고정 목록과 npm 잠금 파일을 추가한다. 장기 서비스는 위 두 개뿐이다.
 
 ## 데이터 경계
@@ -51,9 +57,8 @@ FoodTruck/
 |---|---|
 | 0 | 명세 대조, 구조·의존성 계획 확정, Git 및 Docker 제외 규칙과 커밋 대상 검토 |
 | 1 | 로컬 Compose 설정 검사와 빌드, Alembic upgrade head 후 기동, Caddy 경유 health·ready 200, 스키마 불일치 시 ready 503, 재생성 후 DB 유지 |
-| 2 | 인증·메뉴·회차·주문 API를 pytest 및 임시 파일 독립 연결로 검증. T01~05·07의 서버 조건, 마지막 재고 1건 성공, 전체 롤백, 마감 후 재시도 중복 0건 |
-| 3 | 손님·관리자 화면과 PIN 소유권 구현. Vitest와 Playwright로 T01·02·06·13의 주문·조회·취소·접근 제한, 360px 화면 확인 |
-| 4 | T08~10. 손님 A/B와 관리자 간 정보 분리, 재고 갱신, 프록시 heartbeat, 단절·재시작 복구, 폴링 없음, 로컬 반영 2초 이내 목표 실측 |
-| 5 | T11~14·17. 준비 후 두 수단 선택, 관리자만 확인, 중복 차단, 미결제 종료 경고, 가격 스냅샷과 CSV, 모바일 전 과정 확인 |
-| 6 | T01~17 전체 회귀 및 T18 로컬 항목. 컨테이너 교체, WAL 중 백업과 별도 복원, 배포 스크립트·보안·빌드 검사. ARM64 미검증 시 명시. SSE 손님 30·관리자 2와 동시 주문 10건의 오류·지연·자원 기록 |
-| 7 | 별도 승인 후 배포 명세 §14 및 T18. HTTPS·휴대폰 QR·8000 차단, EC2 Stop/Start 후 DDNS·자동 기동·데이터 유지 확인 |
+| 2 | 관리자 인증, 메뉴 CRUD, 회차·재고, 통합 주문 번호와 멱등성. T01~T07로 동시성·롤백·취소·마감 검증 |
+| 3 | 손님 주문·조회 및 운영자 대기열·현장 주문·상태 전이. T08~T09, M1~M3으로 권한·모바일·연결 복구 확인 |
+| 4 | 운영자 SSE, 결제 기록, 종료·이력·CSV·설정. T10, M4로 결제 제약과 재연결 확인 |
+| 5 | 백업·복구 CLI와 보안·ARM64 빌드. T11~T12로 영속성·복원 확인 |
+| 6 | 승인 후 AWS 배포, HTTPS·재부팅·S3 자동 백업 검증, M5 실제 휴대폰 및 §13.3 부하 확인 |

@@ -62,6 +62,9 @@
 **/backup*/**
 **/data/**
 **/db/**
+!app/db/*.py
+**/*.db*
+**/*.sqlite*
 **/caddy/**
 **/tls/**
 **/certs/**
